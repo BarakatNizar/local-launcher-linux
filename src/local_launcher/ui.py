@@ -559,6 +559,16 @@ class MainWindow(QMainWindow):
         self.bench_output = QPlainTextEdit()
         self.bench_output.setReadOnly(True)
         layout.addWidget(self.bench_output, 1)
+        history_header = QHBoxLayout()
+        history_header.addWidget(QLabel("Saved benchmark history"))
+        history_header.addStretch(1)
+        refresh_history = button("Refresh history")
+        refresh_history.clicked.connect(self.refresh_benchmark_history)
+        history_header.addWidget(refresh_history)
+        layout.addLayout(history_header)
+        self.benchmark_history = make_table(["Started", "Type", "Status", "Workspace", "Model", "Runtime"])
+        self.benchmark_history.setMaximumHeight(230)
+        layout.addWidget(self.benchmark_history)
         return page
 
     def _page_logs(self) -> QWidget:
@@ -1358,6 +1368,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Input failed", str(exc))
 
     def refresh_benchmark_choices(self) -> None:
+        self.refresh_benchmark_history()
         for combo in (getattr(self, "bench_model", None),):
             if combo is None:
                 continue
@@ -1417,6 +1428,7 @@ class MainWindow(QMainWindow):
         })
         self.bench_output.appendPlainText(f"\nSaved: {output_path}")
         self._log("INFO", "benchmark", "Native benchmark completed")
+        self.refresh_benchmark_history()
 
     def run_http_benchmark(self) -> None:
         parsed = urlparse(self.http_url.text().strip())
@@ -1430,7 +1442,7 @@ class MainWindow(QMainWindow):
             self.http_prompt.text(), self.http_count.value(), self.http_tokens.value(),
         )
         worker.completed.connect(self._http_benchmark_complete)
-        worker.failed.connect(lambda error: QMessageBox.critical(self, "HTTP benchmark failed", error))
+        worker.failed.connect(self._http_benchmark_failed)
         self.http_worker = worker
         worker.start()
 
@@ -1465,11 +1477,29 @@ class MainWindow(QMainWindow):
                 "result": result,
             })
             self.bench_output.appendPlainText("\nBenchmark associated with managed session and saved to history.")
+            self.refresh_benchmark_history()
         else:
             self.bench_output.appendPlainText(
                 "\nNo matching managed server session was found; this run is shown but not linked to model history."
             )
         self._log("INFO", "benchmark", "HTTP benchmark completed", result)
+
+    def _http_benchmark_failed(self, error: str) -> None:
+        self._log("ERROR", "benchmark", "HTTP benchmark failed", {"error": error})
+        QMessageBox.critical(self, "HTTP benchmark failed", error)
+
+    def refresh_benchmark_history(self) -> None:
+        if not hasattr(self, "benchmark_history"):
+            return
+        rows = self.db.benchmark_runs(100)
+        self.benchmark_history.setRowCount(len(rows))
+        for index, item in enumerate(rows):
+            values = [
+                item["started_at"], item["kind"], item["status"],
+                item["workspace_name"], item["model_label"], item.get("runtime_name") or "—",
+            ]
+            for column, value in enumerate(values):
+                self.benchmark_history.setItem(index, column, cell(value))
 
     def refresh_logs(self) -> None:
         if not hasattr(self, "logs_table"):

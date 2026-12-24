@@ -132,3 +132,28 @@ def test_model_unlink_keeps_global_model_registration(tmp_path: Path) -> None:
     assert db.models(second_workspace)[0]["id"] == model_id
     assert db.models()[0]["id"] == model_id
     assert model_path.is_file()
+
+
+def test_benchmark_history_decodes_saved_snapshots(tmp_path: Path) -> None:
+    db = Database(tmp_path / "benchmark-history.sqlite3")
+    workspace_id = db.workspaces()[0]["id"]
+    model_path = tmp_path / "bench.gguf"
+    model_path.write_bytes(b"fixture")
+    model_id = db.create_model("Benchmark model", model_path, {}, workspace_id)
+    run_id = db.save_benchmark({
+        "workspace_id": workspace_id,
+        "model_id": model_id,
+        "runtime_id": None,
+        "kind": "native",
+        "status": "SUCCEEDED",
+        "started_at": "2026-12-24T10:00:00+00:00",
+        "config": {"prompt_tokens": 512},
+        "result": {"tokens_per_second": 18.5},
+        "output_path": str(tmp_path / "benchmark.log"),
+    })
+    rows = db.benchmark_runs()
+    assert rows[0]["id"] == run_id
+    assert rows[0]["workspace_name"] == "Default Workspace"
+    assert rows[0]["model_label"] == "Benchmark model"
+    assert rows[0]["config"]["prompt_tokens"] == 512
+    assert rows[0]["result"]["tokens_per_second"] == 18.5

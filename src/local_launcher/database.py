@@ -310,6 +310,22 @@ class Database:
         self.event("INFO", "benchmark", f"Saved {data['kind']} benchmark")
         return ident
 
+    def benchmark_runs(self, limit: int = 100) -> list[dict[str, Any]]:
+        rows = self.query(
+            """SELECT br.*, w.name AS workspace_name, m.label AS model_label,
+               r.name AS runtime_name
+               FROM benchmark_runs br
+               JOIN workspaces w ON w.id=br.workspace_id
+               JOIN models m ON m.id=br.model_id
+               LEFT JOIN runtimes r ON r.id=br.runtime_id
+               ORDER BY br.started_at DESC LIMIT ?""",
+            (limit,),
+        )
+        for row in rows:
+            row["config"] = json.loads(row.pop("config_json"))
+            row["result"] = json.loads(row.pop("result_json"))
+        return rows
+
     def setting(self, key: str, default: Any = None) -> Any:
         rows = self.query("SELECT value_json FROM settings WHERE key=?", (key,))
         return json.loads(rows[0]["value_json"]) if rows else default
