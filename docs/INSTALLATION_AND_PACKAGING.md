@@ -56,7 +56,11 @@ The user-local installer performs a non-fatal prerequisite diagnostic before cre
 7. Validate runtimes.
 8. Initialize the database and default workspace.
 
-## 5. Dependency categories
+## 5. Native GUI runtime dependencies
+
+The Qt wheel provides Qt Python bindings and Qt libraries, but the host still needs compatible graphics/window-system libraries. On Kali/Debian, the baseline install guidance includes `libegl1`, `libgl1`, `libopengl0`, `libxcb-cursor0`, and `libxkbcommon-x11-0`. The bootstrap diagnostic should report missing libraries and provide package guidance; do not attempt privileged installation automatically.
+
+## 6. Dependency categories
 
 ### Application dependencies
 Python interpreter, venv support, GUI libraries, SQLite support, and application packages.
@@ -69,7 +73,7 @@ Shared libraries, Vulkan loader, Vulkan ICD/driver, and device permissions/capab
 
 A missing Vulkan dependency must not prevent CPU installation or application startup.
 
-## 6. Privileged operations
+## 7. Privileged operations
 
 - Application itself runs as the normal desktop user.
 - Never launch the application as root as a requirement.
@@ -79,11 +83,11 @@ A missing Vulkan dependency must not prevent CPU installation or application sta
 - Never replace GPU drivers or modify kernel settings automatically.
 - Log package manager outcome and provide manual instructions if privilege elevation is unavailable.
 
-## 7. Runtime build process
+## 8. Runtime build process
 
 Use the Runtime Manager specification. Build llama.cpp as an unprivileged user in a staging directory. CPU and Vulkan variants are separate. Pin source commit and record CMake configuration/toolchain. A failed Vulkan build cannot modify a working CPU runtime.
 
-## 8. Packaging strategy
+## 9. Packaging strategy
 
 Proposed sequence:
 1. Developer install for local development.
@@ -93,7 +97,7 @@ Proposed sequence:
 
 Do not promise a universal AppImage until tested on target distributions. Do not bundle GPU drivers. Keep runtime installation/update lifecycle separate from application package upgrades.
 
-## 9. Uninstall behavior
+## 10. Uninstall behavior
 
 Offer clear options:
 - remove application code and venv;
@@ -105,7 +109,7 @@ Offer clear options:
 
 Default should preserve user data and managed runtimes unless the user explicitly requests complete cleanup.
 
-## 10. Diagnostics
+## 11. Diagnostics
 
 Installation reports must include:
 - distribution and kernel;
@@ -117,7 +121,7 @@ Installation reports must include:
 - writable storage and permissions;
 - runtime build logs and smoke-test results.
 
-## 11. References
+## 12. References
 
 - [Kali: Installing Python applications and external packages](https://www.kali.org/docs/general-use/python3-external-packages/)
 - [llama.cpp build guide](https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md)

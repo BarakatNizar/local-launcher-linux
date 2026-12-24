@@ -16,6 +16,15 @@ command -v "$PYTHON_BIN" >/dev/null 2>&1 || {
 }
 echo
 echo "Checking llama.cpp and native build prerequisites (diagnostic only)..."
+for lib in libEGL.so.1 libGL.so.1 libOpenGL.so.0 libxcb-cursor.so.0 libxkbcommon-x11.so.0; do
+  if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q "$lib"; then
+    echo "  FOUND: $lib"
+  else
+    echo "  MISSING/UNKNOWN: $lib (Qt GUI may fail to start)"
+  fi
+done
+
+echo "Checking llama.cpp and native build prerequisites (diagnostic only)..."
 for tool in llama-server llama-cli llama-bench; do
   if command -v "$tool" >/dev/null 2>&1; then
     echo "  FOUND: $tool -> $(command -v "$tool")"

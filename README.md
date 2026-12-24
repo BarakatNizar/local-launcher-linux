@@ -27,7 +27,7 @@ Status: Initial usable build for developer testing. Target-machine and GPU valid
 Install system prerequisites yourself using APT. The installer never invokes sudo:
 
     sudo apt update
-    sudo apt install python3 python3-venv python3-pip git cmake ninja-build build-essential
+    sudo apt install python3 python3-venv python3-pip git cmake ninja-build build-essential libegl1 libgl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0
 
 For Vulkan builds, also install Vulkan development files/tools and a compatible GPU driver/ICD:
 
