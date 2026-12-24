@@ -14,7 +14,7 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 class Database:
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
 
     def __init__(self, path: Path):
         self.path = path
@@ -114,6 +114,20 @@ class Database:
                          profile["config_json"], profile["created_at"]),
                     )
                 db.execute("INSERT INTO schema_migrations VALUES(?,?)", (2, utc_now()))
+                row_version = 2
+            if row_version < 3:
+                db.execute(
+                    """CREATE TABLE IF NOT EXISTS telemetry_samples(
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    captured_at TEXT NOT NULL,
+                    measurements_json TEXT NOT NULL)"""
+                )
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_telemetry_session_captured "
+                    "ON telemetry_samples(session_id,captured_at DESC)"
+                )
+                db.execute("INSERT INTO schema_migrations VALUES(?,?)", (3, utc_now()))
             count = db.execute("SELECT COUNT(*) n FROM workspaces WHERE archived_at IS NULL").fetchone()["n"]
             if count == 0:
                 now = utc_now()
@@ -324,6 +338,26 @@ class Database:
         for row in rows:
             row["config"] = json.loads(row.pop("config_json"))
             row["result"] = json.loads(row.pop("result_json"))
+        return rows
+
+    def save_telemetry(self, session_id: str, measurements: dict[str, Any]) -> str:
+        ident = new_id()
+        self.execute(
+            """INSERT INTO telemetry_samples(id,session_id,captured_at,measurements_json)
+            VALUES(?,?,?,?)""",
+            (ident, session_id, utc_now(), json.dumps(measurements, ensure_ascii=False)),
+        )
+        return ident
+
+    def telemetry_history(self, session_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self.query(
+            """SELECT id,session_id,captured_at,measurements_json
+            FROM telemetry_samples WHERE session_id=?
+            ORDER BY captured_at DESC LIMIT ?""",
+            (session_id, limit),
+        )
+        for row in rows:
+            row["measurements"] = json.loads(row.pop("measurements_json"))
         return rows
 
     def setting(self, key: str, default: Any = None) -> Any:

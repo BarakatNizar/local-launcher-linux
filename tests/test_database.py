@@ -83,7 +83,7 @@ def test_schema_v1_profile_is_preserved_by_v2_migration(tmp_path: Path) -> None:
 
     # Simulate a v1 database whose profile had no immutable revision table.
     db.execute("DELETE FROM config_revisions")
-    db.execute("DELETE FROM schema_migrations WHERE version=2")
+    db.execute("DELETE FROM schema_migrations WHERE version>=2")
     Database(db_path)
 
     revisions = db.profile_revisions(profile_id)
@@ -157,3 +157,24 @@ def test_benchmark_history_decodes_saved_snapshots(tmp_path: Path) -> None:
     assert rows[0]["model_label"] == "Benchmark model"
     assert rows[0]["config"]["prompt_tokens"] == 512
     assert rows[0]["result"]["tokens_per_second"] == 18.5
+
+
+def test_telemetry_snapshots_persist_by_session(tmp_path: Path) -> None:
+    db = Database(tmp_path / "telemetry.sqlite3")
+    workspace_id = db.workspaces()[0]["id"]
+    model_path = tmp_path / "telemetry.gguf"
+    model_path.write_bytes(b"fixture")
+    model_id = db.create_model("Telemetry model", model_path, {}, workspace_id)
+    session_id = db.create_session({
+        "workspace_id": workspace_id, "model_id": model_id, "mode": "server",
+        "command": ["llama-server"], "config": {}, "log_path": "",
+    })
+    db.save_telemetry(session_id, {
+        "health_status": 200,
+        "parsed_metrics": {"llama_prompt_tokens_total": 128.0},
+        "process": {"available": True, "VmRSS": "512000 kB"},
+    })
+    history = db.telemetry_history(session_id)
+    assert len(history) == 1
+    assert history[0]["measurements"]["health_status"] == 200
+    assert history[0]["measurements"]["parsed_metrics"]["llama_prompt_tokens_total"] == 128.0

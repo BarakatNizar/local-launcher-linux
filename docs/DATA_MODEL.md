@@ -164,6 +164,15 @@ Keep immutable capability snapshots so old profiles and execution records can be
 - stdout_log_path, stderr_log_path
 - failure_code, failure_summary
 
+### telemetry_samples
+
+- id
+- session_id (FK)
+- captured_at
+- measurements_json
+
+Stores on-demand health, metrics, slots, and process snapshots for each session.
+
 ### execution_events
 
 - id

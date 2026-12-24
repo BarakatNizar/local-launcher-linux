@@ -1330,13 +1330,31 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "No server metrics", "The selected session is not a server session.")
             return
         worker = MetricsWorker(record["host"] or "127.0.0.1", int(record["port"]), record["pid"])
-        worker.completed.connect(lambda result: self.metrics_output.setPlainText(
-            json.dumps(result, indent=2, ensure_ascii=False)[:30000]))
+        worker.completed.connect(lambda result, sid=self.current_session_id:
+                                  self._metrics_complete(sid, result))
         worker.failed.connect(lambda message: self.metrics_output.setPlainText("Metrics error: " + message))
         self.metrics_worker = worker
         self.metrics_button.setEnabled(False)
         worker.finished.connect(lambda: self.metrics_button.setEnabled(True))
         worker.start()
+
+    def _metrics_complete(self, session_id: str, result: dict) -> None:
+        try:
+            sample_id = self.db.save_telemetry(session_id, result)
+            self._log("INFO", "monitoring", "Saved server telemetry snapshot",
+                      {"sample_id": sample_id, "endpoints": {
+                          key: result.get(f"{key}_status")
+                          for key in ("health", "metrics", "slots")
+                      }}, session_id)
+            self.metrics_output.setPlainText(
+                json.dumps(result, indent=2, ensure_ascii=False)[:30000]
+            )
+        except Exception as exc:
+            self.metrics_output.setPlainText(
+                "Metrics were collected but could not be saved: " + str(exc)
+            )
+            self._log("ERROR", "monitoring", "Could not persist telemetry",
+                      {"error": str(exc)}, session_id)
 
     def stop_selected_session(self) -> None:
         row = self.sessions_table.currentRow()

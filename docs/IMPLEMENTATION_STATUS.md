@@ -12,7 +12,7 @@ This records code present in the repository. It does not imply validation on the
 | Models | Single-file GGUF v2/v3 header inspection and reference registration |
 | Runtime | CPU/Vulkan source build worker, pinned source commit and submodule checkout, executable help/version smoke tests, Vulkan device probe, manifest, build logs, PATH and manual external registration |
 | Capabilities | Conservative help parser; dynamically generated value/toggle controls; common typed fields; raw arguments |
-| Server | Managed process, health polling, loopback default, on-demand /metrics, /slots, and /proc process info |
+| Server | Managed process, health polling, loopback default, on-demand /metrics, /slots, /proc process info, persisted telemetry snapshots |
 | CLI | Managed PTY process, explicit advertised interactive flag, terminal output, text input, stop |
 | Benchmark | Configurable llama-bench prompt/generation/repetition options; sequential non-streaming HTTP benchmark with managed-session persistence |
 | Diagnostics | Runtime/system report, SQLite backup, application/runtime/session logs |
