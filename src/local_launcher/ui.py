@@ -510,6 +510,12 @@ class MainWindow(QMainWindow):
         self.metrics_output.setMaximumHeight(180)
         self.metrics_output.setPlaceholderText("Select a server session and refresh health, server metrics, slots, and /proc process information.")
         layout.addWidget(self.metrics_output)
+        layout.addWidget(QLabel("Saved monitoring snapshots"))
+        self.telemetry_history_table = make_table(
+            ["Captured (UTC)", "Health", "Metrics", "Slots", "Process RSS"]
+        )
+        self.telemetry_history_table.setMaximumHeight(180)
+        layout.addWidget(self.telemetry_history_table)
         return page
 
     def _page_benchmarks(self) -> QWidget:
@@ -1312,6 +1318,8 @@ class MainWindow(QMainWindow):
         if item:
             self.current_session_id = item.text()
             record = next((s for s in self.db.sessions(200) if s["id"] == self.current_session_id), None)
+            if record and record["mode"] == "server":
+                self.refresh_telemetry_history(self.current_session_id)
             if record and record["log_path"] and Path(record["log_path"]).is_file():
                 try:
                     self.session_output.setPlainText(Path(record["log_path"]).read_text(
@@ -1349,12 +1357,31 @@ class MainWindow(QMainWindow):
             self.metrics_output.setPlainText(
                 json.dumps(result, indent=2, ensure_ascii=False)[:30000]
             )
+            self.refresh_telemetry_history(session_id)
         except Exception as exc:
             self.metrics_output.setPlainText(
                 "Metrics were collected but could not be saved: " + str(exc)
             )
             self._log("ERROR", "monitoring", "Could not persist telemetry",
                       {"error": str(exc)}, session_id)
+
+    def refresh_telemetry_history(self, session_id: str) -> None:
+        if not hasattr(self, "telemetry_history_table"):
+            return
+        rows = self.db.telemetry_history(session_id, 100)
+        self.telemetry_history_table.setRowCount(len(rows))
+        for index, item in enumerate(rows):
+            measurements = item["measurements"]
+            process = measurements.get("process") or {}
+            values = [
+                item["captured_at"],
+                measurements.get("health_status", "Unavailable"),
+                measurements.get("metrics_status", "Unavailable"),
+                measurements.get("slots_status", "Unavailable"),
+                process.get("VmRSS", "Unavailable"),
+            ]
+            for column, value in enumerate(values):
+                self.telemetry_history_table.setItem(index, column, cell(value))
 
     def stop_selected_session(self) -> None:
         row = self.sessions_table.currentRow()
