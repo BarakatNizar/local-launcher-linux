@@ -93,6 +93,20 @@ A feature is not complete when its screen renders. It is complete when:
 - relevant documentation is current;
 - acceptance criteria are demonstrated.
 
-## 6. Release gate
+## 6. Current automated coverage
+
+The repository's hardware-independent suite covers:
+- SQLite initialization, workspace/model/profile/session persistence and profile revision history;
+- schema migration/backfill, model assets and workspace metadata isolation;
+- database backup/restore, validation and pre-restore copy;
+- GGUF header metadata and complete/incomplete shard sets;
+- runtime executable discovery and managed-runtime deletion boundary checks;
+- subprocess output capture and interactive PTY input;
+- HTTP benchmark concurrency, streaming TTFT, reported-token handling and invalid-input rejection;
+- offscreen PySide6 main-window construction.
+
+CI does not build llama.cpp or require a Vulkan GPU. A green CI result is evidence for Python/unit/integration behavior, not proof of target-machine inference, system library compatibility, GPU offload or desktop packaging.
+
+## 7. Release gate
 
 Do not call v1 release-ready until every mandatory acceptance criterion passes on the target Kali x86_64 environment and a clean-install test has been recorded.

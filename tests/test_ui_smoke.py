@@ -26,6 +26,9 @@ def test_main_window_constructs_offscreen(monkeypatch, tmp_path: Path) -> None:
     window = MainWindow(paths, database)
     assert window.windowTitle() == "Local Launcher Linux"
     assert window.stack.count() == 7
+    assert window.cli_interactive.isChecked() is True
+    assert window.cli_interactive.isEnabled() is False
+    assert window.cli_prompt.isEnabled() is False
     assert len(database.workspaces()) == 1
 
     window.close()

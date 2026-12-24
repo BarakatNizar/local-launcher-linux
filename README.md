@@ -1,37 +1,36 @@
 # Local Launcher Linux
 
-Native Linux desktop application for managing local llama.cpp runtimes, GGUF models, workspaces, configuration profiles, inference sessions, monitoring, and benchmarks.
+A native Linux desktop application for configuring, building, launching, and monitoring local llama.cpp runtimes.
 
-Version: 0.1.0
-Initial target: Kali Linux x86_64
-Python: 3.11+
-Status: Initial usable build for developer testing. Target-machine and GPU validation remains required.
+**Application version:** 0.2.0  
+**Target:** Kali Linux x86_64, Xfce first  
+**Python:** 3.11+  
+**State:** Feature-complete beta; target-machine CPU/Vulkan validation remains a release gate.
 
-## Implemented
+## What it does
 
-- PySide6 desktop GUI: dashboard, workspaces/models, runtime manager, configuration studio, sessions, benchmark lab, logs/diagnostics.
-- Isolated user-local Python virtual environment. The installer does not modify system Python or install OS packages.
-- SQLite persistence: workspaces, model references, runtimes, configuration profiles and revisions, sessions, events, benchmark runs, and online backup. Workspaces can be renamed, archived, and restored; model links can be removed without deleting the global model registration or original file.
-- GGUF v2/v3 metadata header inspection without loading model weights.
-- Managed llama.cpp CPU and Vulkan source builds from an upstream ref, with source commit manifests and logs.
-- PATH discovery and manual registration of external llama-server, llama-cli, and llama-bench executables.
-- Runtime help parsing, editable rows for discovered flags, common typed controls, raw argument support, save/load profile revisions, and argument previews.
-- Server process lifecycle, health polling, loopback default, port conflict precheck, on-demand /metrics, /slots, and /proc process diagnostics with SQLite-persisted telemetry snapshots and per-session monitoring history.
-- Interactive CLI PTY sessions.
-- Native llama-bench with configurable prompt/generation lengths and repetitions.
-- Sequential non-streaming OpenAI-compatible HTTP benchmark, persisted when it matches a managed server session, with saved benchmark history in the GUI.
-- Structured events, per-session logs, diagnostics, and SQLite backup.
+- **Runtime Manager:** builds isolated, version-recorded CPU and Vulkan llama.cpp runtimes; discovers and registers external runtimes. Removing an external runtime only removes its registration.
+- **Workspaces and model library:** multiple workspaces; global model registration; workspace-specific labels, notes, tags; GGUF metadata; complete contiguous shard-set validation; linked shard, multimodal projector, LoRA, vocabulary and auxiliary asset references.
+- **Configuration Studio:** advanced mode by default; discovers options from the selected executable's actual --help; creates typed controls where possible and retains a raw-argument area for unclassified options; saves immutable profile revisions and previews argv before launch.
+- **Execution:** llama-server and interactive llama-cli through a PTY and one-shot llama-cli prompts through a pipe; default server bind is 127.0.0.1; non-loopback binds require explicit confirmation; application-managed sessions are stopped on normal application close.
+- **Monitoring:** health, slots, Prometheus metrics and Linux process information; automatic round-robin telemetry sampling with a configurable 5–60 second interval; history is saved in SQLite.
+- **Benchmark Lab:** native llama-bench; sequential or concurrent OpenAI-compatible server tests; optional streaming with TTFT measurement; partial request failures remain visible; token throughput is calculated only when the server reports actual completion-token usage.
+- **Persistence and diagnostics:** versioned SQLite migrations, profile history, sessions, events, telemetry, benchmark results, per-session logs, database backup/restore and a pre-restore recovery copy.
+
+The application stores references to model assets. It does not copy, move, rename, or delete user model files.
 
 ## Install on Kali
 
-Install system prerequisites yourself using APT. The installer never invokes sudo:
+The installer is user-local and does **not** run sudo, install APT packages, modify system Python packages, or use --break-system-packages.
+
+Install the prerequisites yourself:
 
     sudo apt update
-    sudo apt install python3 python3-venv python3-pip git cmake ninja-build build-essential libegl1 libgl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0
+    sudo apt install --yes python3 python3-venv python3-pip git cmake ninja-build build-essential libegl1 libgl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0
 
-For Vulkan builds, also install Vulkan development files/tools and a compatible GPU driver/ICD:
+For Vulkan runtime builds, install the Vulkan development package and diagnostic tools, plus a compatible GPU driver/ICD:
 
-    sudo apt install libvulkan-dev vulkan-tools
+    sudo apt install --yes libvulkan-dev vulkan-tools
 
 From the repository root:
 
@@ -41,11 +40,29 @@ Launch:
 
     ~/.local/bin/local-launcher
 
-The installer first reports existing llama.cpp executables, compiler/build tools, Vulkan headers, loader, and vulkaninfo status. Missing llama.cpp is non-fatal because a managed runtime can be built later. It creates an isolated environment at ~/.local/share/local-launcher-linux/venv (or the configured XDG_DATA_HOME). Database and runtimes use user XDG data directories; logs use XDG state.
+The installer diagnoses Python, the OS/architecture, Qt native libraries, existing llama-server/llama-cli/llama-bench, Git, CMake, Ninja, the C++ compiler, Vulkan headers/loader and vulkaninfo. Missing llama.cpp executables do not block installation because they can be built later in Runtime Manager.
 
-To remove only the application environment and launcher while preserving user database/logs/runtimes:
+The Python environment is installed at:
+
+    ~/.local/share/local-launcher-linux/venv
+
+The app uses XDG directories for its database, runtime builds, logs, cache and backups. Model assets remain wherever they already are.
+
+To remove the application venv and launchers while preserving the database, logs, backups and managed runtimes:
 
     bash scripts/uninstall.sh
+
+## First run
+
+1. Open Runtime Manager and build a CPU runtime first. A build is marked Ready only after the required executables and help/version smoke checks pass.
+2. Build a Vulkan runtime separately when the loader, development headers, ICD and device driver are installed. Selecting a Vulkan runtime defaults GPU layers to 99; you can change this.
+3. Open Workspaces & Models, choose a workspace and register a GGUF file. A standard model-00001-of-000NN.gguf selection resolves all shards and rejects an incomplete set.
+4. Use Manage selected model assets to add MMProj, LoRA, vocabulary, auxiliary or additional shard references. Use Edit workspace label, notes & tags to maintain workspace-specific metadata.
+5. Open Configuration Studio, select workspace/model/runtime and server or CLI mode. Review discovered parameters, set advanced values, save a profile revision and preview the argument vector.
+6. Validate and launch. Server sessions bind to loopback by default. For CLI, keep Interactive PTY session enabled for a terminal session, or disable it and enter a one-shot prompt. Use Sessions to inspect logs, send interactive CLI input, stop processes and inspect metrics.
+7. Automatic monitoring is enabled by default and rotates through active server sessions. The interval can be changed in Sessions.
+8. Use Benchmark Lab for native llama-bench or server HTTP tests. Select streaming to measure TTFT; increase concurrency to run load tests.
+9. Use Logs & Diagnostics to inspect structured events and create or restore SQLite backups.
 
 ## Development
 
@@ -55,31 +72,32 @@ To remove only the application environment and launcher while preserving user da
     python -m pip install -e '.[dev]'
     python -m local_launcher
 
-Checks:
+Run checks:
 
-    pytest
     bash scripts/check.sh
 
-## First use
+## Current boundaries and release checks
 
-1. Open Runtime Manager and build the CPU runtime first.
-2. Install Vulkan development files and a working GPU driver/ICD before attempting a Vulkan build.
-3. Register an existing GGUF file under Workspaces & Models.
-4. Open Configuration Studio and select a workspace, model, runtime, and server/CLI mode.
-5. Inspect discovered options, configure typed controls or additional arguments, and save a profile.
-6. Preview arguments and validate/launch. Server sessions default to 127.0.0.1.
-7. Use Sessions to see each server endpoint, inspect logs, send input to an interactive CLI, stop a process, or inspect server metrics.
-8. Use Benchmark Lab for llama-bench or a sequential HTTP benchmark.
+The repository includes automated tests for persistence/migrations, assets and model references, GGUF parsing/shard resolution, capability parsing, runtime path safety, process/PTY behavior, benchmark concurrency/stream timing and offscreen GUI startup.
 
-## Important limitations of 0.1.0
+These tests do not prove that the application has been installed or that llama.cpp has been built and run on your specific Kali machine.
 
-- Help parsing is conservative and does not yet build a complete semantic catalog of every parameter's valid values, dependencies, and defaults.
-- Full server API request schema editing and request-time generation parameter application are not implemented.
-- Monitoring is on-demand diagnostics, not a continuous telemetry/chart dashboard.
-- HTTP benchmark is sequential and non-streaming; it does not measure TTFT or concurrent load.
-- PTY reattachment and verified process recovery after application restart are not implemented.
-- Sharded model sets, MMProj/LoRA assets, full model fingerprints, secure credential-store integration, model download, and runtime garbage collection are not implemented.
-- CPU/Vulkan runtime builds and actual GPU offload have not been validated on the project owner's Kali machine.
-- Clean install, upgrade/uninstall, Xfce integration, and accessibility still need target-machine testing.
+Before calling the build a fully verified Kali release, complete these machine-dependent checks:
 
-See docs/IMPLEMENTATION_STATUS.md and docs/IMPLEMENTATION_ROADMAP.md.
+- Clean user-local install and application launch in Xfce.
+- CPU runtime build, small-model server inference, CLI PTY input/output and native llama-bench.
+- Vulkan runtime build, device enumeration and a real model offload test with your installed GPU driver/ICD.
+- Upgrade from an earlier application database and backup/restore using an actual user database.
+- Clean uninstall, confirming the database, backups, logs, managed runtimes and original model files remain untouched.
+
+Known v1 exclusions or limitations:
+
+- CUDA, HIP, SYCL, Metal and remote execution.
+- Model downloads, conversion, training and marketplace features.
+- Credential-store integration; secret-valued CLI parameters remain blocked rather than stored in plaintext.
+- Automatic reattachment/management of processes launched before the current application process.
+- GPU telemetry when no reliable driver-provided source is available.
+- A full semantic schema for every upstream parameter: runtime help discovery is authoritative for flag availability, but its text does not always expose complete types, ranges, conflicts or defaults. Unknown settings remain available in the raw argument editor.
+- Full benchmark-suite authoring, CSV comparison charts and percentile comparisons across runs; current HTTP reports per-request timing, aggregate latency, TTFT and usage-based throughput.
+
+See docs/IMPLEMENTATION_STATUS.md, docs/ARCHITECTURE.md, docs/TESTING_AND_ACCEPTANCE.md, and docs/IMPLEMENTATION_ROADMAP.md.

@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-launcher-linux"
-version = "0.1.0"
+version = "0.2.0"
 description = "Native Linux desktop manager for local llama.cpp runtimes, models, sessions, and benchmarks."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["PySide6>=6.8,<7"]
+dependencies = ["PySide6>=6.12.1,<6.13"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "ruff>=0.8,<1"]

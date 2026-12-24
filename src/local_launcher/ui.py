@@ -14,20 +14,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PySide6.QtCore import Qt, QThread, Signal, QObject
+from PySide6.QtCore import Qt, QThread, Signal, QObject, QTimer
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPushButton, QPlainTextEdit, QSpinBox, QStackedWidget, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget, QInputDialog, QSplitter, QGroupBox,
-    QProgressBar, QCheckBox,
+    QProgressBar, QCheckBox, QDialog, QDialogButtonBox,
 )
 
+from . import __version__
 from .benchmark import run_http_benchmark, run_native
 from .capabilities import parse_help_options
 from .database import Database, utc_now
-from .gguf import inspect_gguf
+from .gguf import discover_shard_set, inspect_gguf
 from .monitoring import fetch_server_metrics
 from .paths import AppPaths
 from .runtime import RuntimeBuilder, discover_external, tool_help
@@ -108,9 +109,10 @@ class HttpBenchmarkWorker(QThread):
     completed = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self, url: str, model: str, prompt: str, count: int, tokens: int):
+    def __init__(self, url: str, model: str, prompt: str, count: int, tokens: int,
+                 concurrency: int = 1, streaming: bool = False):
         super().__init__()
-        self.args = (url, model, prompt, count, tokens)
+        self.args = (url, model, prompt, count, tokens, concurrency, streaming)
 
     def run(self) -> None:
         try:
@@ -152,11 +154,22 @@ class MainWindow(QMainWindow):
         self.http_worker: HttpBenchmarkWorker | None = None
         self.metrics_worker: MetricsWorker | None = None
         self.current_session_id: str | None = None
+        self.monitor_timer = QTimer(self)
+        self.monitor_timer.setInterval(10_000)
+        self.monitor_timer.timeout.connect(self._poll_active_server_sessions)
+        self.monitor_index = 0
         self.setWindowTitle(APP_NAME)
         self.resize(1380, 900)
         self.setMinimumSize(1040, 680)
         self._build_shell()
+        saved_interval = self.db.setting("monitor_interval_seconds", 10)
+        if str(saved_interval) in {"5", "10", "15", "30", "60"}:
+            self.monitor_interval.setCurrentText(str(saved_interval))
+        monitoring_enabled = bool(self.db.setting("auto_monitoring_enabled", True))
+        self.auto_monitor.setChecked(monitoring_enabled)
         self.refresh_all()
+        if monitoring_enabled:
+            self.monitor_timer.start()
         self._log("INFO", "application", "Application started")
 
     def _build_shell(self) -> None:
@@ -201,7 +214,7 @@ class MainWindow(QMainWindow):
             side.addWidget(nav_button)
             self.nav_buttons.append(nav_button)
         side.addStretch(1)
-        footer = QLabel("v0.1.0 · Planning baseline implemented")
+        footer = QLabel(f"v{__version__} · Local llama.cpp manager")
         footer.setObjectName("muted")
         footer.setWordWrap(True)
         side.addWidget(footer)
@@ -320,9 +333,21 @@ class MainWindow(QMainWindow):
         top.addWidget(add_model)
         top.addWidget(unlink_model)
         layout.addLayout(top)
-        self.models_table = make_table(["Label", "Architecture", "Context", "Size", "Path"])
+        self.models_table = make_table(["Workspace label", "Architecture", "Context", "Assets", "Total size", "Primary path"])
         layout.addWidget(self.models_table, 1)
-        note = QLabel("Metadata is read from the GGUF header. Full model weights are never loaded during registration.")
+        model_actions = QHBoxLayout()
+        manage_assets = button("Manage selected model assets")
+        edit_model = button("Edit workspace label, notes & tags")
+        manage_assets.clicked.connect(self.manage_selected_model_assets)
+        edit_model.clicked.connect(self.edit_selected_workspace_model)
+        delete_archived = button("Delete archived workspace")
+        delete_archived.clicked.connect(self.delete_archived_workspace)
+        model_actions.addWidget(manage_assets)
+        model_actions.addWidget(edit_model)
+        model_actions.addWidget(delete_archived)
+        model_actions.addStretch(1)
+        layout.addLayout(model_actions)
+        note = QLabel("Models and companion assets are linked by path. Registration never copies, moves, renames, or deletes your original files.")
         note.setObjectName("muted")
         layout.addWidget(note)
         return page
@@ -344,11 +369,14 @@ class MainWindow(QMainWindow):
         self.build_vulkan_button = button("Build Vulkan runtime")
         detect_button = button("Discover PATH tools")
         custom_button = button("Register executable paths")
+        remove_runtime_button = button("Remove selected runtime")
         self.build_cpu_button.clicked.connect(lambda: self.build_runtime("cpu"))
         self.build_vulkan_button.clicked.connect(lambda: self.build_runtime("vulkan"))
         detect_button.clicked.connect(self.discover_runtimes)
         custom_button.clicked.connect(self.register_external_runtime)
-        for item in (self.build_cpu_button, self.build_vulkan_button, detect_button, custom_button):
+        remove_runtime_button.clicked.connect(self.remove_selected_runtime)
+        for item in (self.build_cpu_button, self.build_vulkan_button, detect_button,
+                     custom_button, remove_runtime_button):
             actions.addWidget(item)
         layout.addLayout(actions)
         self.runtime_progress = QProgressBar()
@@ -375,6 +403,17 @@ class MainWindow(QMainWindow):
         self.config_mode = QComboBox()
         self.config_mode.addItems(["server", "cli"])
         self.config_mode.currentTextChanged.connect(self._mode_changed)
+        self.cli_interactive = QCheckBox("Interactive PTY session")
+        self.cli_interactive.setChecked(True)
+        self.cli_interactive.setEnabled(False)
+        self.cli_prompt = QLineEdit()
+        self.cli_prompt.setPlaceholderText("Enter a one-shot prompt when interactive mode is disabled")
+        self.cli_prompt.setEnabled(False)
+        self.cli_interactive.toggled.connect(
+            lambda checked: self.cli_prompt.setEnabled(
+                self.config_mode.currentText() == "cli" and not checked
+            )
+        )
         self.profile_name = QLineEdit("Default profile")
         self.config_host = QLineEdit("127.0.0.1")
         self.config_port = QSpinBox()
@@ -406,9 +445,11 @@ class MainWindow(QMainWindow):
         for label, widget in (
             ("Workspace", self.config_workspace), ("Model", self.config_model),
             ("Runtime", self.config_runtime), ("Execution mode", self.config_mode),
+            ("CLI mode", self.cli_interactive), ("One-shot prompt", self.cli_prompt),
             ("Profile name", self.profile_name), ("Server host", self.config_host),
             ("Server port", self.config_port), ("Context size", self.config_context),
-            ("CPU threads (0=auto)", self.config_threads), ("GPU layers", self.config_gpu_layers),
+            ("CPU threads (0=auto)", self.config_threads),
+            ("GPU layers (0=CPU, 99=all)", self.config_gpu_layers),
             ("Temperature", self.config_temp), ("Top-p", self.config_top_p),
             ("Top-k", self.config_top_k), ("Prediction limit", self.config_predict),
         ):
@@ -463,13 +504,13 @@ class MainWindow(QMainWindow):
         buttons.addWidget(preview)
         buttons.addWidget(launch)
         layout.addLayout(buttons)
-        self.config_runtime.currentIndexChanged.connect(self.refresh_capabilities)
+        self.config_runtime.currentIndexChanged.connect(self._runtime_selection_changed)
         self.config_mode.currentTextChanged.connect(self.refresh_capabilities)
         self.config_model.currentIndexChanged.connect(self.refresh_capabilities)
         return page
 
     def _page_sessions(self) -> QWidget:
-        page, layout = self._page("Sessions", "Managed server processes and interactive CLI sessions.")
+        page, layout = self._page("Sessions", "Managed server processes and interactive or one-shot CLI sessions.")
         actions = QHBoxLayout()
         refresh = button("Refresh")
         stop = button("Stop selected")
@@ -502,7 +543,17 @@ class MainWindow(QMainWindow):
         monitor_row = QHBoxLayout()
         self.metrics_button = button("Refresh selected server metrics")
         self.metrics_button.clicked.connect(self.refresh_selected_metrics)
+        self.auto_monitor = QCheckBox("Automatic telemetry")
+        self.auto_monitor.setChecked(True)
+        self.auto_monitor.toggled.connect(self._toggle_automatic_monitoring)
+        self.monitor_interval = QComboBox()
+        self.monitor_interval.addItems(["5", "10", "15", "30", "60"])
+        self.monitor_interval.setCurrentText("10")
+        self.monitor_interval.currentTextChanged.connect(self._monitor_interval_changed)
         monitor_row.addWidget(self.metrics_button)
+        monitor_row.addWidget(self.auto_monitor)
+        monitor_row.addWidget(QLabel("Interval (seconds)"))
+        monitor_row.addWidget(self.monitor_interval)
         monitor_row.addStretch(1)
         layout.addLayout(monitor_row)
         self.metrics_output = QPlainTextEdit()
@@ -553,11 +604,17 @@ class MainWindow(QMainWindow):
         self.http_tokens = QSpinBox()
         self.http_tokens.setRange(1, 4096)
         self.http_tokens.setValue(64)
+        self.http_concurrency = QSpinBox()
+        self.http_concurrency.setRange(1, 32)
+        self.http_concurrency.setValue(1)
+        self.http_streaming = QCheckBox("Stream responses (measure TTFT)")
         http_form.addRow("Base URL", self.http_url)
         http_form.addRow("API model name", self.http_model_name)
         http_form.addRow("Prompt", self.http_prompt)
         http_form.addRow("Requests", self.http_count)
         http_form.addRow("Max tokens", self.http_tokens)
+        http_form.addRow("Concurrent requests", self.http_concurrency)
+        http_form.addRow(self.http_streaming)
         http_button = button("Run HTTP benchmark")
         http_button.clicked.connect(self.run_http_benchmark)
         http_form.addRow(http_button)
@@ -583,11 +640,14 @@ class MainWindow(QMainWindow):
         refresh = button("Refresh events")
         backup = button("Back up database")
         diagnostics = button("Show diagnostics")
+        restore = button("Restore database")
         refresh.clicked.connect(self.refresh_logs)
         backup.clicked.connect(self.backup_database)
+        restore.clicked.connect(self.restore_database)
         diagnostics.clicked.connect(self.show_diagnostics)
         row.addWidget(refresh)
         row.addWidget(backup)
+        row.addWidget(restore)
         row.addWidget(diagnostics)
         row.addStretch(1)
         layout.addLayout(row)
@@ -717,6 +777,37 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, "Restore failed", str(exc))
 
+    def delete_archived_workspace(self) -> None:
+        archived = self.db.archived_workspaces()
+        if not archived:
+            QMessageBox.information(self, "No archived workspaces", "There are no archived workspaces to delete.")
+            return
+        labels = [f'{item["name"]} · {item["id"][:8]}' for item in archived]
+        selected, ok = QInputDialog.getItem(
+            self, "Delete archived workspace", "Select a workspace to permanently delete:",
+            labels, 0, False
+        )
+        if not ok or not selected:
+            return
+        workspace_id = archived[labels.index(selected)]["id"]
+        answer = QMessageBox.warning(
+            self, "Permanently delete workspace",
+            "The workspace link, workspace notes/tags and its profiles will be deleted. "
+            "Global model registrations and model files are retained. "
+            "Deletion is blocked when session or benchmark history exists. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.db.delete_archived_workspace(workspace_id)
+            self.refresh_workspaces()
+            self.refresh_config_choices()
+            self.refresh_benchmark_choices()
+        except Exception as exc:
+            QMessageBox.warning(self, "Workspace deletion blocked", str(exc))
+
     def unlink_selected_model(self) -> None:
         workspace_id = self.workspace_combo.currentData()
         row = self.models_table.currentRow()
@@ -739,6 +830,206 @@ class MainWindow(QMainWindow):
         self.refresh_models()
         self.refresh_config_choices()
 
+    def _selected_workspace_model(self) -> tuple[str, dict] | None:
+        workspace_id = self.workspace_combo.currentData()
+        row = self.models_table.currentRow()
+        if not workspace_id or row < 0:
+            return None
+        item = self.models_table.item(row, 0)
+        model_id = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if not model_id:
+            return None
+        model = next((entry for entry in self.db.models(workspace_id)
+                      if entry["id"] == model_id), None)
+        return (workspace_id, model) if model else None
+
+    def edit_selected_workspace_model(self) -> None:
+        selected = self._selected_workspace_model()
+        if not selected:
+            QMessageBox.information(self, "Select model", "Select a model row first.")
+            return
+        workspace_id, model = selected
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Workspace model details")
+        dialog.resize(520, 360)
+        form = QFormLayout(dialog)
+        label_input = QLineEdit(model.get("label_override") or "")
+        label_input.setPlaceholderText(model["label"])
+        notes_input = QPlainTextEdit(model.get("notes") or "")
+        notes_input.setMinimumHeight(120)
+        try:
+            tags = json.loads(model.get("tags_json") or "[]")
+        except json.JSONDecodeError:
+            tags = []
+        tags_input = QLineEdit(", ".join(tags if isinstance(tags, list) else []))
+        form.addRow("Workspace label (blank uses global label)", label_input)
+        form.addRow("Notes", notes_input)
+        form.addRow("Tags (comma-separated)", tags_input)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            self.db.update_workspace_model_metadata(
+                workspace_id, model["id"], label_input.text(), notes_input.toPlainText(),
+                [tag.strip() for tag in tags_input.text().split(",") if tag.strip()],
+            )
+            self.refresh_models()
+        except Exception as exc:
+            QMessageBox.warning(self, "Could not update model details", str(exc))
+
+    @staticmethod
+    def _asset_availability(asset: dict) -> str:
+        path = Path(asset["file_path"])
+        if not path.is_file():
+            return "Missing"
+        try:
+            stat = path.stat()
+        except OSError:
+            return "Unavailable"
+        if stat.st_size != asset["file_size"] or stat.st_mtime_ns != asset["mtime_ns"]:
+            return "Changed"
+        return "Available"
+
+    def manage_selected_model_assets(self) -> None:
+        selected = self._selected_workspace_model()
+        if not selected:
+            QMessageBox.information(self, "Select model", "Select a model row first.")
+            return
+        _, model = selected
+        model_id = model["id"]
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f'Model assets · {model.get("display_label") or model["label"]}')
+        dialog.resize(940, 480)
+        layout = QVBoxLayout(dialog)
+        description = QLabel(
+            "Assets are references only. Removing an asset here never deletes its original file."
+        )
+        description.setWordWrap(True)
+        layout.addWidget(description)
+        table = make_table(["Label", "Type", "Size", "Availability", "Path"])
+        layout.addWidget(table, 1)
+        controls = QHBoxLayout()
+        asset_type = QComboBox()
+        asset_type.addItem("Shard", "shard")
+        asset_type.addItem("Multimodal projector", "mmproj")
+        asset_type.addItem("LoRA adapter", "lora")
+        asset_type.addItem("Vocabulary", "vocabulary")
+        asset_type.addItem("Auxiliary", "auxiliary")
+        add_asset = button("Add asset", True)
+        edit_asset = button("Edit label / metadata")
+        remove_asset = button("Unlink selected asset")
+        close = button("Close")
+        controls.addWidget(asset_type)
+        controls.addWidget(add_asset)
+        controls.addWidget(edit_asset)
+        controls.addWidget(remove_asset)
+        controls.addStretch(1)
+        controls.addWidget(close)
+        layout.addLayout(controls)
+
+        def refresh_assets() -> None:
+            assets = self.db.model_assets(model_id)
+            table.setRowCount(len(assets))
+            for index, asset in enumerate(assets):
+                path = Path(asset["file_path"])
+                values = [
+                    asset.get("label") or path.stem, asset["asset_type"],
+                    f'{asset["file_size"] / (1024 ** 2):.1f} MiB',
+                    self._asset_availability(asset),
+                    asset["file_path"],
+                ]
+                for column, value in enumerate(values):
+                    table.setItem(index, column, cell(value))
+                table.item(index, 0).setData(Qt.ItemDataRole.UserRole, asset["id"])
+                if asset["asset_type"] == "primary":
+                    table.item(index, 0).setToolTip("Primary GGUF asset; cannot be unlinked.")
+            return
+
+        def add_asset_file() -> None:
+            filename, _ = QFileDialog.getOpenFileName(
+                dialog, "Select companion asset", str(Path.home()), "All files (*)"
+            )
+            if not filename:
+                return
+            path = Path(filename).expanduser().resolve()
+            metadata: dict = {}
+            if path.suffix.lower() == ".gguf":
+                try:
+                    metadata = inspect_gguf(path)
+                except (OSError, ValueError):
+                    metadata = {}
+            try:
+                self.db.add_model_asset(
+                    model_id, path, str(asset_type.currentData()), path.stem, metadata
+                )
+                refresh_assets()
+                self.refresh_models()
+            except Exception as exc:
+                QMessageBox.warning(dialog, "Could not add asset", str(exc))
+
+        def edit_asset_metadata() -> None:
+            row = table.currentRow()
+            if row < 0:
+                QMessageBox.information(dialog, "Select asset", "Select an asset first.")
+                return
+            asset_id = table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+            asset = next((item for item in self.db.model_assets(model_id)
+                          if item["id"] == asset_id), None)
+            if not asset:
+                return
+            label, ok = QInputDialog.getText(
+                dialog, "Asset label", "Label:", text=asset.get("label") or ""
+            )
+            if not ok:
+                return
+            current_metadata = json.dumps(asset.get("metadata") or {}, indent=2, ensure_ascii=False)
+            metadata_text, ok = QInputDialog.getMultiLineText(
+                dialog, "Asset metadata", "JSON object:", current_metadata
+            )
+            if not ok:
+                return
+            try:
+                metadata = json.loads(metadata_text or "{}")
+                if not isinstance(metadata, dict):
+                    raise ValueError("Asset metadata must be a JSON object.")
+                self.db.update_model_asset(asset_id, label, metadata)
+                refresh_assets()
+            except Exception as exc:
+                QMessageBox.warning(dialog, "Invalid asset metadata", str(exc))
+
+        def remove_asset_reference() -> None:
+            row = table.currentRow()
+            if row < 0:
+                QMessageBox.information(dialog, "Select asset", "Select an asset first.")
+                return
+            asset_id = table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+            answer = QMessageBox.question(
+                dialog, "Unlink asset",
+                "Remove this asset reference from the model? The original file will remain unchanged.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            try:
+                self.db.remove_model_asset(asset_id)
+                refresh_assets()
+                self.refresh_models()
+            except Exception as exc:
+                QMessageBox.warning(dialog, "Could not unlink asset", str(exc))
+
+        add_asset.clicked.connect(add_asset_file)
+        edit_asset.clicked.connect(edit_asset_metadata)
+        remove_asset.clicked.connect(remove_asset_reference)
+        close.clicked.connect(dialog.accept)
+        refresh_assets()
+        dialog.exec()
+
     def add_model(self) -> None:
         workspace_id = self.workspace_combo.currentData()
         if not workspace_id:
@@ -751,14 +1042,21 @@ class MainWindow(QMainWindow):
             return
         path = Path(filename).expanduser().resolve()
         try:
-            metadata = inspect_gguf(path)
-            label = metadata.get("name") or path.stem
-            self.db.create_model(label, path, metadata, workspace_id)
+            shard_paths = discover_shard_set(path)
+            primary_path = shard_paths[0]
+            metadata = inspect_gguf(primary_path)
+            label = metadata.get("name") or primary_path.stem
+            model_id = self.db.create_model(label, primary_path, metadata, workspace_id)
+            for shard_path in shard_paths[1:]:
+                self.db.add_model_asset(model_id, shard_path, "shard", shard_path.stem)
             self.refresh_models()
             self.refresh_config_choices()
             self.refresh_benchmark_choices()
-            QMessageBox.information(self, "Model registered",
-                                    f"Registered {label}\nArchitecture: {metadata.get('architecture') or 'Unknown'}")
+            shard_note = f"\nShards registered: {len(shard_paths)}" if len(shard_paths) > 1 else ""
+            QMessageBox.information(
+                self, "Model registered",
+                f"Registered {label}\nArchitecture: {metadata.get('architecture') or 'Unknown'}{shard_note}"
+            )
         except Exception as exc:
             QMessageBox.critical(self, "Model registration failed", str(exc))
 
@@ -770,8 +1068,10 @@ class MainWindow(QMainWindow):
         self.models_table.setRowCount(len(rows))
         for r, item in enumerate(rows):
             values = [
-                item["label"], item["architecture"], item["context_length"] or "Unknown",
-                f'{item["file_size"] / (1024 ** 3):.2f} GiB', item["primary_path"],
+                item.get("display_label") or item["label"], item["architecture"],
+                item["context_length"] or "Unknown", item.get("asset_count", 1),
+                f'{item.get("total_file_size", item["file_size"]) / (1024 ** 3):.2f} GiB',
+                item["primary_path"],
             ]
             for c, value in enumerate(values):
                 self.models_table.setItem(r, c, cell(value))
@@ -790,7 +1090,46 @@ class MainWindow(QMainWindow):
             ]
             for c, value in enumerate(values):
                 self.runtimes_table.setItem(r, c, cell(value))
+            self.runtimes_table.item(r, 0).setData(Qt.ItemDataRole.UserRole, item["id"])
         self._refresh_config_runtimes()
+
+    def remove_selected_runtime(self) -> None:
+        row = self.runtimes_table.currentRow()
+        if row < 0:
+            QMessageBox.information(self, "Select runtime", "Select a runtime row first.")
+            return
+        runtime_id = self.runtimes_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        runtime = next((item for item in self.db.runtimes() if item["id"] == runtime_id), None)
+        if not runtime:
+            QMessageBox.warning(self, "Runtime not found", "The selected runtime no longer exists.")
+            return
+        target_kind = "managed runtime files" if runtime["managed"] else "external runtime registration"
+        answer = QMessageBox.question(
+            self, "Remove runtime",
+            f"Remove this {target_kind}?\n\n"
+            + ("Its application-managed files will be deleted." if runtime["managed"]
+               else "Only the registration will be removed. External files will not be touched."),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            active = self.db.active_sessions_for_runtime(runtime_id)
+            if active:
+                raise ValueError(
+                    f"Stop {len(active)} session(s) using this runtime before removing it."
+                )
+            if runtime["managed"]:
+                RuntimeBuilder(self.paths).remove(runtime)
+            self.db.mark_runtime_removed(runtime_id)
+            self.refresh_runtimes()
+            self.refresh_dashboard()
+            self._log("WARN", "runtime", "Runtime removed", {
+                "runtime_id": runtime_id, "managed": bool(runtime["managed"])
+            })
+        except Exception as exc:
+            QMessageBox.warning(self, "Runtime removal failed", str(exc))
 
     def discover_runtimes(self) -> None:
         found = discover_external()
@@ -909,6 +1248,8 @@ class MainWindow(QMainWindow):
         current = self.config_runtime.currentData()
         self.config_runtime.clear()
         for item in self.db.runtimes():
+            if item["status"] == "REMOVED":
+                continue
             self.config_runtime.addItem(f'{item["name"]} · {item["backend"]}', item["id"])
         idx = self.config_runtime.findData(current)
         if idx >= 0:
@@ -924,6 +1265,8 @@ class MainWindow(QMainWindow):
         server = mode == "server"
         self.config_host.setEnabled(server)
         self.config_port.setEnabled(server)
+        self.cli_interactive.setEnabled(not server)
+        self.cli_prompt.setEnabled(not server and not self.cli_interactive.isChecked())
         self.refresh_capabilities()
 
     def _selected_runtime(self) -> dict | None:
@@ -933,6 +1276,14 @@ class MainWindow(QMainWindow):
     def _selected_model(self) -> dict | None:
         ident = self.config_model.currentData()
         return next((m for m in self.db.models() if m["id"] == ident), None)
+
+    def _runtime_selection_changed(self) -> None:
+        runtime = self._selected_runtime()
+        if runtime and runtime["backend"] == "vulkan" and self.config_gpu_layers.value() == 0:
+            self.config_gpu_layers.setValue(99)
+        elif runtime and runtime["backend"] == "cpu":
+            self.config_gpu_layers.setValue(0)
+        self.refresh_capabilities()
 
     def refresh_capabilities(self) -> None:
         if not hasattr(self, "capability_text"):
@@ -954,6 +1305,7 @@ class MainWindow(QMainWindow):
             "-m", "--model", "-c", "--ctx-size", "-t", "--threads",
             "-ngl", "--n-gpu-layers", "--host", "--port", "--temp",
             "--top-p", "--top-k", "-n", "--n-predict",
+            "-i", "--interactive", "-p", "--prompt",
         }
         sensitive = {"--api-key", "--hf-token", "--token", "--password", "--secret", "-hft"}
         options = parse_help_options(help_text)
@@ -1010,6 +1362,18 @@ class MainWindow(QMainWindow):
         model_path = Path(model["primary_path"])
         if not model_path.is_file():
             raise ValueError(f"Model file is missing: {model_path}")
+        model_assets = self.db.model_assets(model["id"])
+        required_missing = [
+            asset for asset in model_assets
+            if asset["asset_type"] in {"primary", "shard"}
+            and not Path(asset["file_path"]).is_file()
+        ]
+        if required_missing:
+            missing_paths = "\\n".join(asset["file_path"] for asset in required_missing)
+            raise ValueError(
+                "The GGUF shard set is incomplete. Restore these required files before launch:\\n"
+                + missing_paths
+            )
         if not runtime:
             raise ValueError("Build or register a llama.cpp runtime.")
         executable = runtime["server_path"] if mode == "server" else runtime["cli_path"]
@@ -1042,8 +1406,41 @@ class MainWindow(QMainWindow):
             "context": self.config_context.value(), "threads": self.config_threads.value(),
             "gpu_layers": self.config_gpu_layers.value(), "temperature": self.config_temp.value(),
             "top_p": self.config_top_p.value(), "top_k": self.config_top_k.value(),
-            "prediction_limit": self.config_predict.value(), "extra_arguments": self.extra_arguments.toPlainText(),
+            "prediction_limit": self.config_predict.value(),
+            "interactive": self.cli_interactive.isChecked(),
+            "cli_prompt": self.cli_prompt.text(),
+            "extra_arguments": self.extra_arguments.toPlainText(),
+            "model_assets": [
+                {
+                    "asset_type": asset["asset_type"],
+                    "label": asset.get("label") or Path(asset["file_path"]).name,
+                    "path": asset["file_path"],
+                    "file_size": asset["file_size"],
+                    "mtime_ns": asset["mtime_ns"],
+                }
+                for asset in model_assets
+            ],
         }
+        asset_warnings = []
+        for asset in model_assets:
+            path = Path(asset["file_path"])
+            if not path.is_file():
+                asset_warnings.append(
+                    f'{asset["asset_type"]}: {asset.get("label") or path.name} is missing: {path}'
+                )
+                continue
+            try:
+                stat = path.stat()
+            except OSError as exc:
+                asset_warnings.append(
+                    f'{asset["asset_type"]}: cannot inspect {path}: {exc}'
+                )
+                continue
+            if stat.st_size != asset["file_size"] or stat.st_mtime_ns != asset["mtime_ns"]:
+                asset_warnings.append(
+                    f'{asset["asset_type"]}: {asset.get("label") or path.name} changed since registration: {path}'
+                )
+        config["asset_warnings"] = asset_warnings
 
         def add(candidates: tuple[str, ...], value: object, enabled: bool = True) -> None:
             flag = self._flag(help_text, candidates)
@@ -1062,13 +1459,21 @@ class MainWindow(QMainWindow):
             if self._flag(help_text, ("--metrics",)) and "--metrics" not in args:
                 args.append("--metrics")
         else:
-            interactive_flag = self._flag(help_text, ("-i", "--interactive"))
-            if not interactive_flag:
-                raise ValueError(
-                    "The selected llama-cli executable does not advertise interactive input. "
-                    "Choose a compatible CLI runtime."
-                )
-            args.append(interactive_flag)
+            if config["interactive"]:
+                interactive_flag = self._flag(help_text, ("-i", "--interactive"))
+                if not interactive_flag:
+                    raise ValueError(
+                        "The selected llama-cli executable does not advertise interactive input. "
+                        "Disable Interactive PTY session and provide a one-shot prompt instead."
+                    )
+                args.append(interactive_flag)
+            else:
+                prompt_flag = self._flag(help_text, ("-p", "--prompt"))
+                if not prompt_flag:
+                    raise ValueError("The selected llama-cli executable does not advertise a prompt option.")
+                if not config["cli_prompt"].strip():
+                    raise ValueError("Enter a prompt for one-shot CLI execution.")
+                args.extend([prompt_flag, config["cli_prompt"]])
         add(("--temp",), config["temperature"])
         add(("--top-p",), config["top_p"])
         add(("--top-k",), config["top_k"])
@@ -1087,7 +1492,12 @@ class MainWindow(QMainWindow):
         config["dynamic_parameters"] = dynamic_parameters
         if config["extra_arguments"].strip():
             extra = shlex.split(config["extra_arguments"], posix=True)
-            reserved = {"-m", "--model", "--host", "--port", "-c", "--ctx-size", "-t", "--threads", "-ngl", "--n-gpu-layers", "--temp", "--top-p", "--top-k", "-n", "--n-predict"}
+            reserved = {
+                "-m", "--model", "--host", "--port", "-c", "--ctx-size",
+                "-t", "--threads", "-ngl", "--n-gpu-layers", "--temp",
+                "--top-p", "--top-k", "-n", "--n-predict",
+                "-i", "--interactive", "-p", "--prompt",
+            }
             sensitive = {"--api-key", "--hf-token", "--token", "--password", "--secret", "-hft"}
             if any(token.split("=", 1)[0] in reserved for token in extra):
                 raise ValueError("This option is controlled by a typed field; remove the duplicate raw argument.")
@@ -1159,6 +1569,8 @@ class MainWindow(QMainWindow):
         self.config_top_p.setValue(float(config.get("top_p", 0.95)))
         self.config_top_k.setValue(int(config.get("top_k", 40)))
         self.config_predict.setValue(int(config.get("prediction_limit", 256)))
+        self.cli_interactive.setChecked(bool(config.get("interactive", True)))
+        self.cli_prompt.setText(str(config.get("cli_prompt", "")))
         self.extra_arguments.setPlainText(config.get("extra_arguments", ""))
         self.refresh_capabilities()
         dynamic = config.get("dynamic_parameters", {})
@@ -1187,7 +1599,11 @@ class MainWindow(QMainWindow):
     def preview_command(self) -> None:
         try:
             args, _, _ = self._build_command(self.config_mode.currentText())
-            self.session_output.setPlainText(shlex.join(args))
+            warnings = config.get("asset_warnings") or []
+            preview = shlex.join(args)
+            if warnings:
+                preview = "MODEL ASSET WARNINGS\\n" + "\\n".join(warnings) + "\\n\\n" + preview
+            self.session_output.setPlainText(preview)
             self.navigate(4)
         except Exception as exc:
             QMessageBox.warning(self, "Configuration invalid", str(exc))
@@ -1196,6 +1612,17 @@ class MainWindow(QMainWindow):
         mode = self.config_mode.currentText()
         try:
             args, config, refs = self._build_command(mode)
+            if config.get("asset_warnings"):
+                answer = QMessageBox.warning(
+                    self, "Model asset warnings",
+                    "Some registered model assets are missing, unavailable or changed. "
+                    "Confirm the model still works before continuing:\\n\\n"
+                    + "\\n".join(config["asset_warnings"]),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
             if mode == "server":
                 bind_host = "127.0.0.1" if config["host"] == "localhost" else config["host"]
                 family = socket.AF_INET6 if ":" in bind_host else socket.AF_INET
@@ -1234,7 +1661,8 @@ class MainWindow(QMainWindow):
         bridge.exited.connect(lambda code, sid=session_id: self._session_exit(sid, code))
         runner = ManagedSession(
             command, log_path, bridge.output.emit, bridge.state.emit, bridge.exited.emit,
-            interactive=(mode == "cli"), health_url=health_url,
+            interactive=(mode == "cli" and bool(config.get("interactive", True))),
+            health_url=health_url,
         )
         self.db.create_session({
             "id": session_id, "workspace_id": refs["workspace_id"], "model_id": refs["model"]["id"],
@@ -1247,7 +1675,7 @@ class MainWindow(QMainWindow):
         except Exception:
             self.db.update_session(session_id, "FAILED")
             raise
-        self.db.execute("UPDATE sessions SET pid=? WHERE id=?", (pid, session_id))
+        self.db.set_session_pid(session_id, pid)
         self.runners[session_id] = runner
         self.bridges[session_id] = bridge
         self.current_session_id = session_id
@@ -1327,6 +1755,36 @@ class MainWindow(QMainWindow):
                 except OSError:
                     pass
 
+    def _toggle_automatic_monitoring(self, enabled: bool) -> None:
+        self.db.set_setting("auto_monitoring_enabled", bool(enabled))
+        if enabled:
+            self.monitor_timer.start()
+        else:
+            self.monitor_timer.stop()
+
+    def _monitor_interval_changed(self, value: str) -> None:
+        try:
+            seconds = int(value)
+            if seconds not in {5, 10, 15, 30, 60}:
+                raise ValueError("Unsupported telemetry interval.")
+            self.monitor_timer.setInterval(seconds * 1000)
+            self.db.set_setting("monitor_interval_seconds", seconds)
+        except ValueError:
+            self.monitor_timer.setInterval(10_000)
+
+    def _poll_active_server_sessions(self) -> None:
+        if self.metrics_worker and self.metrics_worker.isRunning():
+            return
+        active = [
+            item for item in self.db.sessions(300)
+            if item["mode"] == "server" and item["status"] == "RUNNING" and item["port"]
+        ]
+        if not active:
+            return
+        selected = active[self.monitor_index % len(active)]
+        self.monitor_index += 1
+        self._start_metrics_collection(selected, record_event=False)
+
     def refresh_selected_metrics(self) -> None:
         if self.metrics_worker and self.metrics_worker.isRunning():
             return
@@ -1337,31 +1795,46 @@ class MainWindow(QMainWindow):
         if not record or record["mode"] != "server" or not record["port"]:
             QMessageBox.information(self, "No server metrics", "The selected session is not a server session.")
             return
-        worker = MetricsWorker(record["host"] or "127.0.0.1", int(record["port"]), record["pid"])
-        worker.completed.connect(lambda result, sid=self.current_session_id:
-                                  self._metrics_complete(sid, result))
-        worker.failed.connect(lambda message: self.metrics_output.setPlainText("Metrics error: " + message))
+        self._start_metrics_collection(record, record_event=True)
+
+    def _start_metrics_collection(self, record: dict, record_event: bool) -> None:
+        session_id = record["id"]
+        worker = MetricsWorker(
+            record["host"] or "127.0.0.1", int(record["port"]), record.get("pid")
+        )
+        worker.completed.connect(
+            lambda result, sid=session_id, log_event=record_event:
+                self._metrics_complete(sid, result, record_event=log_event)
+        )
+        worker.failed.connect(
+            lambda message: self.metrics_output.setPlainText("Metrics error: " + message)
+            if self.current_session_id == session_id else None
+        )
         self.metrics_worker = worker
         self.metrics_button.setEnabled(False)
         worker.finished.connect(lambda: self.metrics_button.setEnabled(True))
         worker.start()
 
-    def _metrics_complete(self, session_id: str, result: dict) -> None:
+    def _metrics_complete(self, session_id: str, result: dict,
+                          record_event: bool = True) -> None:
         try:
             sample_id = self.db.save_telemetry(session_id, result)
-            self._log("INFO", "monitoring", "Saved server telemetry snapshot",
-                      {"sample_id": sample_id, "endpoints": {
-                          key: result.get(f"{key}_status")
-                          for key in ("health", "metrics", "slots")
-                      }}, session_id)
-            self.metrics_output.setPlainText(
-                json.dumps(result, indent=2, ensure_ascii=False)[:30000]
-            )
-            self.refresh_telemetry_history(session_id)
+            if record_event:
+                self._log("INFO", "monitoring", "Saved server telemetry snapshot",
+                          {"sample_id": sample_id, "endpoints": {
+                              key: result.get(f"{key}_status")
+                              for key in ("health", "metrics", "slots")
+                          }}, session_id)
+            if self.current_session_id == session_id:
+                self.metrics_output.setPlainText(
+                    json.dumps(result, indent=2, ensure_ascii=False)[:30000]
+                )
+                self.refresh_telemetry_history(session_id)
         except Exception as exc:
-            self.metrics_output.setPlainText(
-                "Metrics were collected but could not be saved: " + str(exc)
-            )
+            if self.current_session_id == session_id:
+                self.metrics_output.setPlainText(
+                    "Metrics were collected but could not be saved: " + str(exc)
+                )
             self._log("ERROR", "monitoring", "Could not persist telemetry",
                       {"error": str(exc)}, session_id)
 
@@ -1440,6 +1913,8 @@ class MainWindow(QMainWindow):
         current = self.bench_runtime.currentData()
         self.bench_runtime.clear()
         for runtime in self.db.runtimes():
+            if runtime["status"] == "REMOVED":
+                continue
             self.bench_runtime.addItem(f'{runtime["name"]} · {runtime["backend"]}', runtime["id"])
         idx = self.bench_runtime.findData(current)
         if idx >= 0:
@@ -1488,11 +1963,18 @@ class MainWindow(QMainWindow):
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             QMessageBox.warning(self, "Invalid URL", "Enter an http:// or https:// base URL.")
             return
+        if self.http_concurrency.value() > self.http_count.value():
+            QMessageBox.warning(
+                self, "Invalid concurrency",
+                "Concurrent requests cannot exceed the total request count."
+            )
+            return
         if self.http_worker and self.http_worker.isRunning():
             return
         worker = HttpBenchmarkWorker(
             self.http_url.text().strip(), self.http_model_name.text().strip(),
             self.http_prompt.text(), self.http_count.value(), self.http_tokens.value(),
+            self.http_concurrency.value(), self.http_streaming.isChecked(),
         )
         worker.completed.connect(self._http_benchmark_complete)
         worker.failed.connect(self._http_benchmark_failed)
@@ -1512,13 +1994,32 @@ class MainWindow(QMainWindow):
              and session["port"] == parsed.port),
             None,
         )
+        workspace_id = self.workspace_combo.currentData()
+        model_id = self.bench_model.currentData()
+        selected_model_in_workspace = next(
+            (model for model in self.db.models(workspace_id)
+             if model["id"] == model_id), None
+        ) if workspace_id and model_id else None
+        kind = (
+            "server-http-streaming" if result.get("streaming")
+            else "server-http-concurrent" if result.get("concurrency", 1) > 1
+            else "server-http-sequential"
+        )
+        status = "SUCCEEDED" if result.get("failed_requests", 0) == 0 else "PARTIAL"
         if managed_session:
+            workspace_id = managed_session["workspace_id"]
+            model_id = managed_session["model_id"]
+            runtime_id = managed_session["runtime_id"]
+            kind = "managed-" + kind
+        elif selected_model_in_workspace:
+            runtime_id = None
+            kind = "external-" + kind
+        else:
+            runtime_id = None
+        if managed_session or selected_model_in_workspace:
             self.db.save_benchmark({
-                "workspace_id": managed_session["workspace_id"],
-                "model_id": managed_session["model_id"],
-                "runtime_id": managed_session["runtime_id"],
-                "kind": "server-http-sequential",
-                "status": "SUCCEEDED",
+                "workspace_id": workspace_id, "model_id": model_id,
+                "runtime_id": runtime_id, "kind": kind, "status": status,
                 "started_at": result["started_at"],
                 "config": {
                     "endpoint": result["endpoint"],
@@ -1526,16 +2027,25 @@ class MainWindow(QMainWindow):
                     "prompt": self.http_prompt.text(),
                     "requests": self.http_count.value(),
                     "max_tokens": self.http_tokens.value(),
+                    "concurrency": self.http_concurrency.value(),
+                    "streaming": self.http_streaming.isChecked(),
                 },
                 "result": result,
             })
-            self.bench_output.appendPlainText("\nBenchmark associated with managed session and saved to history.")
+            self.bench_output.appendPlainText("\nBenchmark results saved to history.")
             self.refresh_benchmark_history()
         else:
             self.bench_output.appendPlainText(
-                "\nNo matching managed server session was found; this run is shown but not linked to model history."
+                "\nResults are displayed but not linked to history. Select the corresponding model "
+                "in the current workspace to save external-server benchmarks."
             )
-        self._log("INFO", "benchmark", "HTTP benchmark completed", result)
+        self._log("INFO" if status == "SUCCEEDED" else "WARN",
+                  "benchmark", "HTTP benchmark completed", {
+                      "successes": result.get("successful_requests"),
+                      "failures": result.get("failed_requests"),
+                      "concurrency": result.get("concurrency"),
+                      "streaming": result.get("streaming"),
+                  })
 
     def _http_benchmark_failed(self, error: str) -> None:
         self._log("ERROR", "benchmark", "HTTP benchmark failed", {"error": error})
@@ -1577,10 +2087,48 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Backup failed", str(exc))
 
+    def restore_database(self) -> None:
+        active = [
+            runner for runner in self.runners.values()
+            if runner.process and runner.process.poll() is None
+        ]
+        if active:
+            QMessageBox.warning(
+                self, "Cannot restore while sessions are running",
+                "Stop application-managed sessions before restoring a database backup.",
+            )
+            return
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "Restore database backup", str(self.paths.backups),
+            "SQLite database (*.sqlite3 *.db);;All files (*)",
+        )
+        if not filename:
+            return
+        answer = QMessageBox.warning(
+            self, "Restore database",
+            "The selected backup will replace the current database. "
+            "A recovery copy of the current database will be created automatically. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            recovery = self.db.restore(Path(filename))
+            self.refresh_all()
+            self.refresh_config_choices()
+            self.refresh_benchmark_choices()
+            QMessageBox.information(
+                self, "Database restored",
+                f"Backup restored successfully.\n\nPrevious database preserved at:\n{recovery}",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Database restore failed", str(exc))
+
     def show_diagnostics(self) -> None:
         info = {
             "application": "Local Launcher Linux",
-            "version": "0.1.0",
+            "version": __version__,
             "python": sys.version,
             "platform": sys.platform,
             "kernel": " ".join(os.uname()[:3]) if hasattr(os, "uname") else "",
@@ -1620,4 +2168,5 @@ class MainWindow(QMainWindow):
                 return
             for runner in active:
                 runner.stop(timeout=3)
+        self.monitor_timer.stop()
         event.accept()

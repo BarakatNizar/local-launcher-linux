@@ -2,7 +2,7 @@
 
 **Product:** Local Launcher Linux  
 **Specification baseline:** v1.0  
-**Status:** Planning baseline  
+**Status:** 0.2.0 feature-complete beta implementation; target-machine release validation pending  
 **Target platform:** Kali Linux, x86_64  
 **Engine:** llama.cpp
 
@@ -172,4 +172,6 @@ The initial reported environment is Kali Linux x86_64 with kernel release `7.0.1
 
 ## 8. Definition of v1
 
-v1 is complete when the application can be installed without modifying system Python, manage CPU and Vulkan runtime variants, register external model files, persist multiple workspaces and profiles, configure and execute server/CLI modes, monitor sessions, run both benchmark classes, preserve logs/history, and pass the acceptance criteria in [TESTING_AND_ACCEPTANCE.md](TESTING_AND_ACCEPTANCE.md).
+The 0.2.0 beta implements the primary user workflows: isolated installation, managed CPU/Vulkan source builds, model/workspace records and asset references, executable-help-driven startup configuration, server and interactive/one-shot CLI execution, persisted telemetry, native and HTTP benchmarks, logs, and SQLite backup/restore.
+
+The project is not a verified 1.0 release until the hardware- and distribution-dependent acceptance criteria in [TESTING_AND_ACCEPTANCE.md](TESTING_AND_ACCEPTANCE.md) pass on the target Kali installation. In particular, actual CPU inference, actual Vulkan offload, clean install/upgrade/uninstall, and Xfce integration require target-machine evidence.

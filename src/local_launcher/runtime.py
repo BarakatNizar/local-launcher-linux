@@ -79,13 +79,18 @@ class RuntimeBuilder:
             raise ValueError("Backend must be cpu or vulkan.")
         if not REF_PATTERN.fullmatch(source_ref) or source_ref.startswith("-") or ".." in source_ref:
             raise ValueError("Use a simple branch, tag, or commit reference.")
-        missing = [tool for tool in ("git", "cmake", "ninja", "c++") if not shutil.which(tool)]
+        required_tools = ["git", "cmake", "ninja", "c++"]
+        if backend == "vulkan":
+            required_tools.append("python3")
+        missing = [tool for tool in required_tools if not shutil.which(tool)]
         if missing:
             raise RuntimeError("Missing build tools: " + ", ".join(missing))
         cmake_output = subprocess.run(
             ["cmake", "--version"], capture_output=True, text=True, timeout=10, check=False
         )
-        match = re.search(r"cmake version (\d+)\.(\d+)(?:\.(\d+))?", cmake_output.stdout)
+        if cmake_output.returncode != 0:
+            raise RuntimeError("Could not run cmake --version.")
+        match = re.search(r"cmake version (\d+)\.(\d+)(?:\.(\d+))?", cmake_output.stdout or cmake_output.stderr)
         if not match:
             raise RuntimeError("Could not determine the installed CMake version.")
         cmake_version = tuple(int(part or 0) for part in match.groups())
@@ -129,8 +134,9 @@ class RuntimeBuilder:
                 "-DLLAMA_BUILD_COMMON=ON",
                 "-DLLAMA_BUILD_TOOLS=ON",
                 "-DLLAMA_BUILD_SERVER=ON",
+                "-DLLAMA_BUILD_APP=OFF",
                 "-DLLAMA_BUILD_TESTS=OFF",
-                "-DLLAMA_BUILD_EXAMPLES=ON",
+                "-DLLAMA_BUILD_EXAMPLES=OFF",
             ]
             run_streamed(cmake_args, output=emit)
             parallel = jobs or max(1, min(4, os.cpu_count() or 2))
@@ -176,6 +182,30 @@ class RuntimeBuilder:
             emit(f"FAILED: {exc}")
             (root / "FAILED.txt").write_text(str(exc), encoding="utf-8")
             raise
+
+    def remove(self, runtime: dict) -> None:
+        """Delete a managed runtime only when its resolved path is inside the runtimes root."""
+        if not bool(runtime.get("managed")):
+            raise ValueError(
+                "External runtimes are unmanaged. They can be unregistered, but their files are never deleted."
+            )
+        raw_value = str(runtime.get("root_path") or "").strip()
+        if not raw_value:
+            raise ValueError("The runtime has no managed installation path.")
+        raw_root = Path(raw_value).expanduser()
+        if raw_root.is_symlink():
+            raise ValueError("Refusing to delete a runtime root that is a symbolic link.")
+        if not raw_root.exists():
+            return
+        target = raw_root.resolve(strict=True)
+        managed_root = self.paths.runtimes.resolve()
+        try:
+            target.relative_to(managed_root)
+        except ValueError as exc:
+            raise ValueError("Refusing to delete any path outside the managed runtimes directory.") from exc
+        if target == managed_root or not target.is_dir():
+            raise ValueError("The runtime path is not a valid managed runtime directory.")
+        shutil.rmtree(target)
 
     @staticmethod
     def _find(directory: Path, name: str) -> str:

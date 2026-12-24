@@ -1,4 +1,5 @@
 from __future__ import annotations
+import re
 import struct
 from pathlib import Path
 from typing import BinaryIO
@@ -41,6 +42,33 @@ def _value(stream: BinaryIO, kind: int, depth: int = 0):
         raise ValueError(f"Unknown GGUF metadata type: {kind}")
     fmt, size = _TYPES[kind]
     return struct.unpack("<" + fmt, _read(stream, size))[0]
+
+def discover_shard_set(path: Path) -> list[Path]:
+    """Resolve all files in a standard GGUF -00001-of-000NN shard set."""
+    selected = path.expanduser().resolve(strict=True)
+    if not selected.is_file() or selected.suffix.lower() != ".gguf":
+        raise ValueError("Select a readable GGUF file.")
+    match = re.match(r"^(?P<prefix>.+)-(?P<index>\d{5})-of-(?P<total>\d{5})$", selected.stem)
+    if not match:
+        return [selected]
+    selected_index = int(match.group("index"))
+    total = int(match.group("total"))
+    if total < 2 or total > 10000:
+        raise ValueError("GGUF shard count is outside the supported safety limit.")
+    if selected_index < 1 or selected_index > total:
+        raise ValueError("Selected GGUF shard index is outside the declared shard range.")
+    prefix = match.group("prefix")
+    expected = [
+        selected.with_name(f"{prefix}-{index:05d}-of-{total:05d}.gguf")
+        for index in range(1, total + 1)
+    ]
+    missing = [item.name for item in expected if not item.is_file()]
+    if missing:
+        preview = ", ".join(missing[:8])
+        suffix = " ..." if len(missing) > 8 else ""
+        raise ValueError(f"Incomplete GGUF shard set; missing {len(missing)} file(s): {preview}{suffix}")
+    return expected
+
 
 def inspect_gguf(path: Path) -> dict:
     with path.open("rb") as stream:

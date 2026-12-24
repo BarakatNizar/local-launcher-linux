@@ -1,130 +1,84 @@
 # Installation and packaging
 
-## 1. Goals
+## 1. Platform target
 
-Install the desktop application without contaminating system Python. Keep application dependencies, llama.cpp runtimes, model files, user data, and logs in clearly separated locations.
-
-Initial platform: Kali Linux x86_64. Detect the actual distribution and kernel independently.
+Initial target: Kali Linux x86_64 with Xfce as the first desktop environment. The installer detects Linux, architecture, distribution identity and kernel separately. Other Linux distributions may work but are not yet a release-validated target.
 
 ## 2. Python isolation
 
-- Use a dedicated virtual environment for application Python dependencies.
-- Pin application dependencies in a lock file.
-- Invoke the environment's Python executable explicitly.
-- Never use system-wide pip, `pip install --user`, sudo pip, or `--break-system-packages`.
-- Do not assume the system Python minor version; detect and validate it.
-- Check venv/ensurepip availability and show an actionable prerequisite message.
-- Keep native system libraries separate from Python packages.
+The installer creates a dedicated user-local virtual environment under:
 
-Kali documents PEP 668/external management and recommends apt for packaged libraries or virtual environments/pipx for isolated applications. The project should use a dedicated application environment because it needs its own pinned GUI/runtime dependencies.
+- Application environment: $XDG_DATA_HOME/local-launcher-linux/venv (default ~/.local/share/local-launcher-linux/venv)
+- Launcher: ~/.local/bin/local-launcher
+- Desktop entry: $XDG_DATA_HOME/applications/local-launcher-linux.desktop
 
-## 3. Proposed XDG locations
+Python dependencies never install into system Python. The installer does not use sudo, pip --user, or --break-system-packages.
 
-These are proposed defaults; confirm before implementation.
+The Python package currently requires Python 3.11+ and pins the GUI dependency to PySide6 >=6.12.1 and <6.13. Native Qt and graphics/window-system shared libraries remain host OS dependencies and are diagnosed separately.
 
-- Config: `~/.config/local-launcher-linux/`
-- Data: `~/.local/share/local-launcher-linux/`
-- State/logs: `~/.local/state/local-launcher-linux/`
-- Cache: `~/.cache/local-launcher-linux/`
-- Desktop entry: `~/.local/share/applications/`
+## 3. Manual APT prerequisites
 
-User must be able to inspect and configure storage locations where safe. Do not place model files inside the application data directory by default.
+The installer only diagnoses prerequisites. The user installs OS packages explicitly.
 
-## 4. Two-stage setup
+Core:
+- python3
+- python3-venv
+- python3-pip
+- git
+- cmake
+- ninja-build
+- build-essential
+- libegl1
+- libgl1
+- libopengl0
+- libxcb-cursor0
+- libxkbcommon-x11-0
 
-The user-local installer performs a non-fatal prerequisite diagnostic before creating the venv. It reports existing llama-server/llama-cli/llama-bench, Git, CMake, Ninja, C++ compiler, Vulkan headers, Vulkan loader, and vulkaninfo. Missing llama.cpp tools do not block installation because the Runtime Manager can build a managed runtime later. Missing build/Vulkan dependencies are reported with manual APT guidance; the installer never installs system packages itself.
+Vulkan runtime builds additionally require:
+- libvulkan-dev
+- vulkan-tools (diagnostic utility)
+- a compatible vendor GPU driver and Vulkan ICD
 
-### Bootstrap installer
+The CPU runtime does not require Vulkan.
 
-1. Detect OS distribution, version, kernel, and architecture.
-2. Check supported Python version and venv support.
-3. Check required native GUI/runtime libraries.
-4. Create isolated application environment.
-5. Install pinned Python dependencies.
-6. Validate Qt startup and SQLite.
-7. Register application launcher.
-8. Start first-run setup.
+## 4. Installer workflow
 
-### First-run setup
+1. Detect Linux and require x86_64.
+2. Report distribution and kernel independently.
+3. Check Python 3.11+ and venv support.
+4. Report existing llama-server, llama-cli and llama-bench.
+5. Report Git, CMake, Ninja and C++ compiler.
+6. Report Qt native libraries.
+7. Report Vulkan headers, loader and vulkaninfo.
+8. Create or update the isolated venv.
+9. Install/upgrade the project into that venv.
+10. Validate PySide6 import and offscreen Qt startup.
+11. Install the user launcher and desktop entry.
 
-1. Inspect hardware, CPU features, RAM, disk, and GPU devices.
-2. Check existing llama.cpp tools.
-3. Register external installations as unmanaged if requested.
-4. Check compiler/CMake/build tools.
-5. Offer CPU runtime installation.
-6. Offer Vulkan runtime only when build prerequisites are available.
-7. Validate runtimes.
-8. Initialize the database and default workspace.
+The installer never installs OS packages or changes graphics drivers.
 
-## 5. Native GUI runtime dependencies
+## 5. Runtime build dependencies
 
-The Qt wheel provides Qt Python bindings and Qt libraries, but the host still needs compatible graphics/window-system libraries. On Kali/Debian, the baseline install guidance includes `libegl1`, `libgl1`, `libopengl0`, `libxcb-cursor0`, and `libxkbcommon-x11-0`. The bootstrap diagnostic should report missing libraries and provide package guidance; do not attempt privileged installation automatically.
+See RUNTIME_MANAGER.md. Runtime builds are started from the GUI but run as the normal user. CPU and Vulkan builds are isolated and may coexist. The source commit and build options are recorded in a manifest.
 
-## 6. Dependency categories
+## 6. Upgrade and uninstall
 
-### Application dependencies
-Python interpreter, venv support, GUI libraries, SQLite support, and application packages.
+Re-run scripts/install.sh from the updated repository to upgrade the application package in the same venv. User database and runtime folders are outside the venv and remain in place.
 
-### Build dependencies
-Git, CMake, C/C++ compiler and linker, build tool (Ninja or Make), and backend-specific development packages.
+scripts/uninstall.sh removes the application venv, launcher and desktop entry. It preserves the database, backups, logs, cache and managed runtime directories. Model files and external runtimes are never removed.
 
-### Runtime dependencies
-Shared libraries, Vulkan loader, Vulkan ICD/driver, and device permissions/capabilities.
+## 7. Packaging posture
 
-A missing Vulkan dependency must not prevent CPU installation or application startup.
+The supported install form for this beta is the repository's user-local installer. Debian package and AppImage builds are deferred until clean Kali/Xfce install, upgrade, Qt plugin, Vulkan loader and uninstall tests have passed.
 
-## 7. Privileged operations
+## 8. Target-machine validation
 
-- Application itself runs as the normal desktop user.
-- Never launch the application as root as a requirement.
-- APT package installation requires explicit confirmation and a reviewable package list.
-- Prefer a separate installer step or carefully scoped privilege helper rather than asking the GUI to run arbitrary root commands.
-- Never run a full system upgrade.
-- Never replace GPU drivers or modify kernel settings automatically.
-- Log package manager outcome and provide manual instructions if privilege elevation is unavailable.
+Automated CI cannot prove:
+- Xfce desktop entry behavior;
+- real GUI display and scaling;
+- successful llama.cpp build with the target C++ toolchain;
+- real CPU inference;
+- Vulkan device enumeration and layer offload;
+- clean uninstall preserving the owner’s files.
 
-## 8. Runtime build process
-
-Use the Runtime Manager specification. Build llama.cpp as an unprivileged user in a staging directory. CPU and Vulkan variants are separate. Pin source commit and record CMake configuration/toolchain. A failed Vulkan build cannot modify a working CPU runtime.
-
-## 9. Packaging strategy
-
-Proposed sequence:
-1. Developer install for local development.
-2. User-local installer with isolated venv.
-3. Evaluate Debian package (.deb) after dependency and desktop integration tests.
-4. Evaluate AppImage only after Qt plugins, Vulkan loader interactions, and system library compatibility are proven.
-
-Do not promise a universal AppImage until tested on target distributions. Do not bundle GPU drivers. Keep runtime installation/update lifecycle separate from application package upgrades.
-
-## 10. Uninstall behavior
-
-Offer clear options:
-- remove application code and venv;
-- retain or remove user configuration;
-- retain or remove database/history;
-- retain or remove managed llama.cpp runtimes;
-- never remove external model files;
-- never remove unmanaged runtime files.
-
-Default should preserve user data and managed runtimes unless the user explicitly requests complete cleanup.
-
-## 11. Diagnostics
-
-Installation reports must include:
-- distribution and kernel;
-- architecture;
-- Python/venv versions;
-- Qt/application dependency status;
-- compiler/CMake versions;
-- Vulkan loader, ICD, device and driver status;
-- writable storage and permissions;
-- runtime build logs and smoke-test results.
-
-## 12. References
-
-- [Kali: Installing Python applications and external packages](https://www.kali.org/docs/general-use/python3-external-packages/)
-- [llama.cpp build guide](https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md)
-- [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/)
-
-References are implementation starting points; verify exact package names and upstream build requirements at the pinned versions.
+Those checks must be recorded before a 1.0 release.

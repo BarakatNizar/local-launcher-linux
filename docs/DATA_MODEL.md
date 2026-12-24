@@ -1,316 +1,139 @@
 # Data model and persistence
 
-## 1. Database requirements
+## 1. Database baseline
 
-SQLite is the sole application database in v1.
+SQLite is the application's only structured database. The current schema version is **6**. Each migration is recorded in schema_migrations and upgrades an existing database without deleting its records.
 
-Use foreign-key enforcement, transactional writes, WAL mode where supported, a busy timeout, versioned migrations, and explicit backup/restore. Store JSON documents as validated JSON text; do not assume SQLite has a native JSON column type.
+Connections enable foreign keys and an 8-second busy timeout. WAL mode is enabled. JSON documents are stored as validated JSON text. Persistent model and runtime paths are absolute and normalized. UUID strings identify records and timestamps are UTC ISO-8601.
 
-Use UUID text identifiers and UTC ISO-8601 timestamps. Persistent model and runtime paths must be absolute and normalized.
+Full process output is stored in per-session log files; SQLite stores paths, state, telemetry and structured events.
 
-The database is for structured application state. Full stdout/stderr remains in rotating files, with database references and structured events.
-
-## 2. Core entities
+## 2. Implemented tables
 
 ### workspaces
 
-- id (UUID, primary key)
-- name (required)
-- description
-- created_at, updated_at
-- archived_at (nullable)
-- sort_order
+Fields: id, name, description, created_at, updated_at, archived_at.
 
-Rules: names are unique among active workspaces if the owner chooses this UX; archiving does not delete linked history. Deletion must be explicit and must never delete global model assets or runtime installations.
+Rules:
+- At least one active workspace remains.
+- A workspace with active sessions cannot be archived.
+- Archive preserves its model links, profiles and historical records.
+- Permanent deletion is allowed only after archive and only when no session or benchmark history references the workspace.
 
 ### models
 
-- id
-- label
-- architecture
-- parameter_count (nullable)
-- quantization (nullable)
-- context_length_metadata (nullable)
-- format (GGUF in v1)
-- metadata_json
-- notes
-- created_at, updated_at
-- availability_state
+Fields: id, label, primary_path, file_size, mtime_ns, architecture, quantization, context_length, metadata_json, created_at.
 
-A model record represents a logical model, not a workspace-specific copy.
+A model is a global catalog record, not a workspace-specific copy. primary_path points to the first GGUF shard when a model uses the standard contiguous shard naming convention.
 
 ### model_assets
 
-- id
-- model_id (FK)
-- asset_role (primary_gguf, shard, mmproj, lora, vocabulary, auxiliary, other)
-- absolute_path
-- file_size_bytes
-- mtime_ns_at_scan
-- quick_fingerprint
-- sha256 (nullable; full hashing may run in background)
-- metadata_json
-- last_verified_at
-- availability_state
+Fields: id, model_id, asset_type, file_path, file_size, mtime_ns, created_at, label, metadata_json.
 
-Rules: a model may have multiple assets. Validate complete shard sets where detectable. Never move/copy assets. A path may be reused by a model asset only under an explicit duplicate-registration policy.
+Supported asset types: primary, shard, mmproj, lora, vocabulary, auxiliary.
+
+Rules:
+- A model owns one primary asset and may own additional assets.
+- file_path is globally unique in the asset registry.
+- Standard GGUF shard sets are discovered by their filename pattern and must be complete before registration.
+- Removing an asset removes only its registry row. It never deletes the original file.
+- The primary asset cannot be unlinked independently of the model.
 
 ### workspace_models
 
-- id
-- workspace_id (FK)
-- model_id (FK)
-- workspace_label (nullable)
-- notes (nullable)
-- tags_json
-- preferences_json
-- created_at
+Fields: id, workspace_id, model_id, created_at, label_override, notes, tags_json.
 
 Unique constraint: (workspace_id, model_id).
 
-### configuration_profiles
+The global model label is the default display label. label_override, notes and tags_json are workspace-specific. A model may be linked to several workspaces with different labels and notes.
 
-- id
-- workspace_model_id (FK)
-- name
-- execution_mode (server or cli)
-- description
-- created_at, updated_at
-- archived_at (nullable)
+### runtimes
 
-### configuration_revisions
+Fields: id, name, backend, managed, root_path, server_path, cli_path, bench_path, version, source_commit, status, manifest_json, created_at.
 
-- id
-- profile_id (FK)
-- revision_number
-- runtime_compatibility_json
-- process_options_json
-- generation_defaults_json
-- mode_options_json
-- raw_arguments_json
-- created_at
-- created_by (local user label, optional)
+CPU and Vulkan variants are separate runtime records. Managed runtimes are built under the application runtime directory. External runtimes are unmanaged and are never modified or deleted by the application. Removal marks a runtime record REMOVED; a managed runtime directory is deleted only after checking that its path is contained beneath the managed runtime root and no session uses it.
 
-Unique constraint: (profile_id, revision_number). Revisions are immutable. Editing a profile creates a new revision. Each execution references a revision when available and also saves its own immutable execution snapshot.
+### config_profiles and config_revisions
 
-### runtime_installations
+config_profiles fields: id, workspace_id, model_id, runtime_id, name, mode, config_json, revision, created_at, updated_at.
 
-- id
-- display_name
-- source_repository
-- source_ref
-- source_commit
-- source_archive_sha256 (nullable)
-- upstream_version
-- backend (cpu or vulkan)
-- build_configuration_json
-- compiler_fingerprint_json
-- installation_path
-- manifest_path
-- managed (boolean)
-- status (staging, building, validating, ready, failed, outdated, removing)
-- created_at, installed_at, last_validated_at
-- failure_summary (nullable)
+config_revisions fields: id, profile_id, revision, config_json, created_at.
 
-An installation is one build variant. CPU and Vulkan variants may share a source commit but have independent IDs and paths.
+A profile revision is immutable. Saving an existing profile creates the next revision. The stored JSON retains typed controls, runtime-specific dynamic parameters, and raw arguments. Execution records also store their own configuration snapshot.
 
-### runtime_executables
+### sessions
 
-- id
-- runtime_id (FK)
-- logical_role (server, cli, bench)
-- actual_executable_path
-- actual_name
-- version_output
-- file_fingerprint
-- validation_state
-- capabilities_revision_id (nullable)
+Fields: id, workspace_id, model_id, runtime_id, mode, status, pid, host, port, command_json, config_json, started_at, ended_at, exit_code, log_path.
 
-Do not assume executable names remain unchanged across upstream releases.
-
-### runtime_capabilities
-
-- id
-- runtime_id (FK)
-- executable_id (FK)
-- capability_schema_version
-- discovered_at
-- help_text_path
-- parsed_options_json
-- server_api_schema_json (nullable)
-- discovery_warnings_json
-
-Keep immutable capability snapshots so old profiles and execution records can be interpreted against the capabilities that existed at the time.
-
-### execution_sessions
-
-- id
-- workspace_id (FK)
-- workspace_model_id (FK)
-- runtime_id (FK)
-- executable_id (FK)
-- profile_revision_id (nullable FK)
-- mode (server or cli)
-- status
-- pid (nullable)
-- process_start_identity (nullable)
-- process_group_id (nullable)
-- server_host (nullable)
-- server_port (nullable)
-- config_snapshot_json
-- environment_snapshot_json
-- started_at, ready_at, ended_at
-- exit_code (nullable)
-- stdout_log_path, stderr_log_path
-- failure_code, failure_summary
+A stored PID is informational and is never sufficient authorization to signal a process. Only process handles owned by the current supervisor are stopped. Interactive CLI sessions use a PTY.
 
 ### telemetry_samples
 
-- id
-- session_id (FK)
-- captured_at
-- measurements_json
+Fields: id, session_id, captured_at, measurements_json.
 
-Stores on-demand health, metrics, slots, and process snapshots for each session.
+Stores manually requested or automatically sampled server health, metrics, slots and process information. Automatic sampling rotates through active server sessions and is configurable from the Sessions page.
 
-### execution_events
+### events
 
-- id
-- session_id (FK)
-- timestamp
-- severity
-- event_code
-- message
-- details_json
-
-### telemetry_samples
-
-- id
-- session_id (FK)
-- timestamp
-- source
-- measurements_json
-
-Telemetry sampling and retention must be configurable.
-
-### benchmark_suites
-
-- id
-- workspace_id (FK)
-- name
-- benchmark_type (native or server)
-- definition_json
-- created_at, updated_at
-
-### benchmark_suite_cases
-
-- id
-- suite_id (FK)
-- case_order
-- name
-- parameters_json
+Fields: id, timestamp, level, category, message, details_json, session_id.
 
 ### benchmark_runs
 
-- id
-- suite_id (nullable FK)
-- workspace_id (FK)
-- workspace_model_id (FK)
-- runtime_id (FK)
-- status
-- runtime_snapshot_json
-- model_snapshot_json
-- configuration_snapshot_json
-- system_snapshot_json
-- started_at, ended_at
-- raw_output_path
-- failure_summary
+Fields: id, workspace_id, model_id, runtime_id, kind, status, started_at, ended_at, config_json, result_json, output_path.
 
-### benchmark_results
+Native llama-bench output is retained as raw output. Server benchmark records contain request samples and measured summaries. A server run associated with an external server can be saved against the model selected in the current workspace; the runtime reference remains null.
 
-- id
-- run_id (FK)
-- case_id (nullable FK)
-- metric_code
-- metric_value (nullable)
-- unit
-- aggregation (raw, mean, median, p95, p99, stdev, min, max)
-- sample_count
-- details_json
+### settings
 
-### application_settings
+Fields: key, value_json, updated_at.
 
-- key (primary key)
-- value_json
-- updated_at
+Secrets are not stored in settings. Secret-valued command-line parameters remain blocked until an OS credential-store integration exists.
 
-Do not store plaintext API secrets here. Store a credential reference to the OS credential store where supported.
+## 3. Relationships and deletion rules
 
-### application_events
-
-- id
-- timestamp
-- category
-- severity
-- event_code
-- workspace_id (nullable FK)
-- session_id (nullable FK)
-- message
-- details_json
-
-## 3. Relationships
-
-- A workspace links to models through workspace_models.
+- A workspace links to global models through workspace_models.
 - A model owns one or more model_assets.
-- A workspace_model owns profiles.
-- A profile owns immutable revisions.
-- A runtime owns executable records and capability snapshots.
-- A session references a runtime, executable, workspace model, and optional profile revision.
-- A session owns events and telemetry.
-- A benchmark run references the exact runtime, model, and configuration snapshots used.
+- A workspace-model link owns workspace-specific labels, notes and tags.
+- Profiles reference a workspace, model and optional runtime.
+- Profile revisions belong to profiles.
+- Sessions reference a workspace and model; runtime references become null if the runtime record is later removed.
+- Sessions own telemetry samples and may be referenced by events.
+- Benchmark runs reference their workspace and model and optionally a runtime.
 
-## 4. Required indexes
+Deletion rules:
+- Workspace archive is the default reversible action.
+- Permanent workspace deletion is blocked when session or benchmark history exists.
+- Unlinking a model from a workspace does not delete the global model record or asset files.
+- Removing an asset does not delete its source file.
+- Runtime removal is blocked while sessions use it.
+- Model source files are never moved, copied, renamed or deleted.
 
-At minimum:
-- workspaces(archived_at, name)
-- models(label)
-- model_assets(absolute_path)
+## 4. Important indexes
+
 - workspace_models(workspace_id, model_id) UNIQUE
-- configuration_profiles(workspace_model_id, execution_mode)
-- configuration_revisions(profile_id, revision_number) UNIQUE
-- runtime_installations(status, backend, source_commit)
-- runtime_executables(runtime_id, logical_role)
-- execution_sessions(status, started_at)
-- execution_sessions(workspace_id, started_at)
-- execution_events(session_id, timestamp)
-- telemetry_samples(session_id, timestamp)
-- benchmark_runs(workspace_id, started_at)
-- benchmark_results(run_id, metric_code)
+- model_assets(model_id)
+- model_assets(file_path) UNIQUE
+- sessions(started_at DESC)
+- sessions(status)
+- events(timestamp DESC)
+- benchmark_runs(started_at DESC)
+- telemetry_samples(session_id, captured_at DESC)
 
-## 5. Integrity and deletion rules
+## 5. Backup and restore
 
-- Use RESTRICT or explicit application-level deletion checks for shared assets and runtimes.
-- Workspace deletion cannot cascade into global models or runtimes.
-- Model deletion is blocked while referenced by workspace links, sessions, or benchmark history unless an explicit archival/purge policy is implemented.
-- Runtime deletion is blocked while active sessions use it.
-- Historical sessions and benchmark records retain their snapshots even if a profile or model catalog entry is archived.
-- Profile revisions and execution snapshots are immutable.
+Backup uses SQLite's online backup API and does not include GGUF models or runtime binaries.
 
-## 6. Backup and restore
+Restore workflow:
+1. Copy the selected backup to a temporary file.
+2. Run SQLite quick_check and verify the Local Launcher schema marker/version.
+3. Reject backups created by a newer application version.
+4. Save the current database as a pre-restore recovery copy.
+5. Checkpoint the current WAL and atomically replace the active database.
+6. Apply any required forward migrations.
+7. Roll back to the recovery copy if migration fails.
 
-- Use SQLite's online backup API or another SQLite-supported consistent backup mechanism.
-- Include settings, database, and application-owned manifests/log references in backup metadata.
-- Do not include multi-gigabyte model files or runtime binaries by default.
-- Validate restore into a separate path before replacing the active database.
-- Record backup creation time, schema version, and application version.
+The UI exposes both Backup database and Restore database actions.
 
-## 7. Migration policy
+## 6. Migration policy
 
-Every schema change requires a migration with:
-- upgrade behavior;
-- downgrade behavior where safe;
-- backup requirement if destructive;
-- data-preservation tests;
-- migration from the previous released schema.
-
-Never delete and recreate the user's database as an application startup shortcut.
+Every schema change increments SCHEMA_VERSION and records its migration in schema_migrations. Migrations preserve existing records and include tests for the prior schema. Application startup never resets or recreates a populated database.

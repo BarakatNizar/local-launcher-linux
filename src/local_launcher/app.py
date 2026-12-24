@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import sys
 
+from . import __version__
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .database import Database
@@ -20,6 +21,7 @@ def main() -> int:
     )
     app = QApplication(sys.argv)
     app.setApplicationName("Local Launcher Linux")
+    app.setApplicationVersion(__version__)
     app.setOrganizationName("LocalLauncherLinux")
     try:
         database = Database(paths.database)

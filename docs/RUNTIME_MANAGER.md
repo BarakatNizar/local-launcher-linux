@@ -44,7 +44,7 @@ Do not execute an unreviewed remote installer script through a shell.
 
 ## 4. Build profiles
 
-The managed build must explicitly enable the common library and tools (`LLAMA_BUILD_COMMON=ON`, `LLAMA_BUILD_TOOLS=ON`), the server target, and the examples target (`LLAMA_BUILD_EXAMPLES=ON`) because the CLI is built through the examples tree. Disable upstream tests. A runtime is not Ready unless all three logical v1 executables—server, CLI, and benchmark—are present and their paths are recorded.
+The managed build explicitly enables the common library, tools, and server (`LLAMA_BUILD_COMMON=ON`, `LLAMA_BUILD_TOOLS=ON`, `LLAMA_BUILD_SERVER=ON`). It disables upstream tests, examples and the optional unified app (`LLAMA_BUILD_TESTS=OFF`, `LLAMA_BUILD_EXAMPLES=OFF`, `LLAMA_BUILD_APP=OFF`). In current upstream CMake, the standalone CLI and benchmark targets are built under the tools tree. A runtime is not Ready unless all three logical v1 executables—server, CLI, and benchmark—are present and their paths are recorded.
 
 ### CPU
 
@@ -58,6 +58,7 @@ The managed build must explicitly enable the common library and tools (`LLAMA_BU
 
 - Configure the upstream Vulkan backend using the option supported by the pinned source revision (currently documented as GGML_VULKAN). Require CMake 3.22.1 or newer for the current upstream Shaderc build path, and check the selected revision's documented requirements before starting the build.
 - Check build-time Vulkan development headers and loader.
+- Require Python 3 and CMake 3.22.1 or newer for the current upstream Shaderc build path.
 - Detect the runtime Vulkan loader, ICD, and physical device separately.
 - Record device name, vendor/device identifiers, driver, API version, and capabilities where obtainable.
 - Validate that llama.cpp actually enumerates and uses the device; merely finding a Vulkan shared library is insufficient.
