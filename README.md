@@ -11,7 +11,7 @@ Status: Initial usable build for developer testing. Target-machine and GPU valid
 
 - PySide6 desktop GUI: dashboard, workspaces/models, runtime manager, configuration studio, sessions, benchmark lab, logs/diagnostics.
 - Isolated user-local Python virtual environment. The installer does not modify system Python or install OS packages.
-- SQLite persistence: workspaces, model references, runtimes, configuration profiles and revisions, sessions, events, benchmark runs, and online backup.
+- SQLite persistence: workspaces, model references, runtimes, configuration profiles and revisions, sessions, events, benchmark runs, and online backup. Workspaces can be renamed/archived and model links removed without deleting model files.
 - GGUF v2/v3 metadata header inspection without loading model weights.
 - Managed llama.cpp CPU and Vulkan source builds from an upstream ref, with source commit manifests and logs.
 - PATH discovery and manual registration of external llama-server, llama-cli, and llama-bench executables.

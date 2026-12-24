@@ -90,3 +90,41 @@ def test_schema_v1_profile_is_preserved_by_v2_migration(tmp_path: Path) -> None:
     assert len(revisions) == 1
     assert revisions[0]["revision"] == 1
     assert revisions[0]["config"]["ctx"] == 2048
+
+
+
+def test_workspace_rename_archive_and_last_workspace_guard(tmp_path: Path) -> None:
+    db = Database(tmp_path / "workspace-lifecycle.sqlite3")
+    first = db.workspaces()[0]
+    second_id = db.create_workspace("Temporary")
+    db.rename_workspace(second_id, "Research")
+    renamed = next(item for item in db.workspaces() if item["id"] == second_id)
+    assert renamed["name"] == "Research"
+
+    db.archive_workspace(second_id)
+    assert all(item["id"] != second_id for item in db.workspaces())
+    archived = db.query("SELECT archived_at FROM workspaces WHERE id=?", (second_id,))
+    assert archived[0]["archived_at"]
+
+    try:
+        db.archive_workspace(first["id"])
+    except ValueError as exc:
+        assert "At least one active workspace" in str(exc)
+    else:
+        raise AssertionError("Archiving the last active workspace must be rejected")
+
+
+def test_model_unlink_keeps_global_model_registration(tmp_path: Path) -> None:
+    db = Database(tmp_path / "unlink.sqlite3")
+    first_workspace = db.workspaces()[0]["id"]
+    second_workspace = db.create_workspace("Second")
+    model_path = tmp_path / "shared.gguf"
+    model_path.write_bytes(b"fixture")
+    model_id = db.create_model("Shared", model_path, {}, first_workspace)
+    db.create_model("Shared", model_path, {}, second_workspace)
+
+    db.unlink_model(first_workspace, model_id)
+    assert db.models(first_workspace) == []
+    assert db.models(second_workspace)[0]["id"] == model_id
+    assert db.models()[0]["id"] == model_id
+    assert model_path.is_file()

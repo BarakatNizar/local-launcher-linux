@@ -138,6 +138,39 @@ class Database:
     def workspaces(self) -> list[dict[str, Any]]:
         return self.query("SELECT * FROM workspaces WHERE archived_at IS NULL ORDER BY name COLLATE NOCASE")
 
+    def rename_workspace(self, workspace_id: str, name: str) -> None:
+        if not name.strip():
+            raise ValueError("Workspace name cannot be empty.")
+        self.execute(
+            "UPDATE workspaces SET name=?,updated_at=? WHERE id=? AND archived_at IS NULL",
+            (name.strip(), utc_now(), workspace_id),
+        )
+        self.event("INFO", "workspace", f"Renamed workspace to: {name.strip()}")
+
+    def archive_workspace(self, workspace_id: str) -> None:
+        active = self.query("SELECT COUNT(*) AS n FROM workspaces WHERE archived_at IS NULL")
+        if active and int(active[0]["n"]) <= 1:
+            raise ValueError("At least one active workspace must remain.")
+        running = self.query(
+            "SELECT COUNT(*) AS n FROM sessions WHERE workspace_id=? AND status IN ('STARTING','RUNNING','STOPPING')",
+            (workspace_id,),
+        )
+        if running and int(running[0]["n"]) > 0:
+            raise ValueError("Stop active sessions in this workspace before archiving it.")
+        self.execute(
+            "UPDATE workspaces SET archived_at=?,updated_at=? WHERE id=? AND archived_at IS NULL",
+            (utc_now(), utc_now(), workspace_id),
+        )
+        self.event("INFO", "workspace", "Archived workspace", {"workspace_id": workspace_id})
+
+    def unlink_model(self, workspace_id: str, model_id: str) -> None:
+        self.execute(
+            "DELETE FROM workspace_models WHERE workspace_id=? AND model_id=?",
+            (workspace_id, model_id),
+        )
+        self.event("INFO", "model", "Unlinked model from workspace",
+                   {"workspace_id": workspace_id, "model_id": model_id})
+
     def create_model(self, label: str, path: Path, metadata: dict[str, Any], workspace_id: str) -> str:
         stat = path.stat()
         found = self.query("SELECT id FROM models WHERE primary_path=?", (str(path),))

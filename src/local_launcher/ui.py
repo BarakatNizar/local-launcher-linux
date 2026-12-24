@@ -302,11 +302,20 @@ class MainWindow(QMainWindow):
         top.addWidget(QLabel("Workspace"))
         top.addWidget(self.workspace_combo, 1)
         create = button("New workspace", True)
+        rename = button("Rename")
+        archive = button("Archive")
         create.clicked.connect(self.create_workspace)
+        rename.clicked.connect(self.rename_workspace)
+        archive.clicked.connect(self.archive_workspace)
         add_model = button("Register GGUF")
+        unlink_model = button("Unlink selected model")
         add_model.clicked.connect(self.add_model)
+        unlink_model.clicked.connect(self.unlink_selected_model)
         top.addWidget(create)
+        top.addWidget(rename)
+        top.addWidget(archive)
         top.addWidget(add_model)
+        top.addWidget(unlink_model)
         layout.addLayout(top)
         self.models_table = make_table(["Label", "Architecture", "Context", "Size", "Path"])
         layout.addWidget(self.models_table, 1)
@@ -639,6 +648,60 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Workspace error", str(exc))
 
+    def rename_workspace(self) -> None:
+        workspace_id = self.workspace_combo.currentData()
+        if not workspace_id:
+            return
+        current = self.workspace_combo.currentText()
+        name, ok = QInputDialog.getText(self, "Rename workspace", "Workspace name:", text=current)
+        if not ok or not name.strip():
+            return
+        try:
+            self.db.rename_workspace(workspace_id, name)
+            self.refresh_workspaces()
+        except Exception as exc:
+            QMessageBox.warning(self, "Rename failed", str(exc))
+
+    def archive_workspace(self) -> None:
+        workspace_id = self.workspace_combo.currentData()
+        if not workspace_id:
+            return
+        answer = QMessageBox.question(
+            self, "Archive workspace",
+            "Archive this workspace? Its models, profiles, sessions, and history are retained.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.db.archive_workspace(workspace_id)
+            self.refresh_workspaces()
+        except Exception as exc:
+            QMessageBox.warning(self, "Archive failed", str(exc))
+
+    def unlink_selected_model(self) -> None:
+        workspace_id = self.workspace_combo.currentData()
+        row = self.models_table.currentRow()
+        if not workspace_id or row < 0:
+            QMessageBox.information(self, "Select model", "Select a model row first.")
+            return
+        item = self.models_table.item(row, 0)
+        model_id = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if not model_id:
+            return
+        answer = QMessageBox.question(
+            self, "Unlink model",
+            "Remove this model from the selected workspace? The global model registration and file will remain.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.db.unlink_model(workspace_id, model_id)
+        self.refresh_models()
+        self.refresh_config_choices()
+
     def add_model(self) -> None:
         workspace_id = self.workspace_combo.currentData()
         if not workspace_id:
@@ -675,6 +738,7 @@ class MainWindow(QMainWindow):
             ]
             for c, value in enumerate(values):
                 self.models_table.setItem(r, c, cell(value))
+            self.models_table.item(r, 0).setData(Qt.ItemDataRole.UserRole, item["id"])
 
     def refresh_runtimes(self) -> None:
         if not hasattr(self, "runtimes_table"):
