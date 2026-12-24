@@ -82,6 +82,17 @@ class RuntimeBuilder:
         missing = [tool for tool in ("git", "cmake", "ninja", "c++") if not shutil.which(tool)]
         if missing:
             raise RuntimeError("Missing build tools: " + ", ".join(missing))
+        cmake_output = subprocess.run(
+            ["cmake", "--version"], capture_output=True, text=True, timeout=10, check=False
+        )
+        match = re.search(r"cmake version (\d+)\.(\d+)(?:\.(\d+))?", cmake_output.stdout)
+        if not match:
+            raise RuntimeError("Could not determine the installed CMake version.")
+        cmake_version = tuple(int(part or 0) for part in match.groups())
+        if backend == "vulkan" and cmake_version < (3, 22, 1):
+            raise RuntimeError(
+                "Vulkan builds require CMake 3.22.1 or newer for the upstream Shaderc build path."
+            )
         vulkan_headers = (Path("/usr/include/vulkan/vulkan.h"), Path("/usr/include/x86_64-linux-gnu/vulkan/vulkan.h"))
         if backend == "vulkan" and not any(path.exists() for path in vulkan_headers):
             raise RuntimeError("Vulkan headers missing. Install libvulkan-dev with your package manager.")
@@ -119,7 +130,7 @@ class RuntimeBuilder:
                 "-DLLAMA_BUILD_TOOLS=ON",
                 "-DLLAMA_BUILD_SERVER=ON",
                 "-DLLAMA_BUILD_TESTS=OFF",
-                "-DLLAMA_BUILD_EXAMPLES=OFF",
+                "-DLLAMA_BUILD_EXAMPLES=ON",
             ]
             run_streamed(cmake_args, output=emit)
             parallel = jobs or max(1, min(4, os.cpu_count() or 2))
