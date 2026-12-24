@@ -20,8 +20,8 @@ These instructions apply to any human or AI coding agent working in this reposit
 
 ## Architecture rules
 
-- Keep the domain layer independent of PySide6, SQLAlchemy, subprocesses, and filesystem APIs.
-- GUI widgets call application services; they do not access the database or launch processes directly.
+- Keep domain logic independent of PySide6, SQLite connection details, subprocesses, and direct filesystem mutation.
+- GUI widgets must not issue raw SQL or launch native processes directly. Route persistence through the database API and execution through the process manager; consolidate further service boundaries when extending the code.
 - Infrastructure implements interfaces/ports defined by the domain or application layer.
 - Keep runtime discovery, parameter metadata, command construction, process supervision, and UI presentation separate.
 - Use typed models and explicit validation at boundaries.
@@ -46,7 +46,7 @@ These instructions apply to any human or AI coding agent working in this reposit
 - Add hardware-dependent tests as opt-in system tests; do not make ordinary CI require a Vulkan GPU.
 - Handle failures explicitly and preserve diagnostic context.
 - Avoid broad exception swallowing, implicit global state, and GUI-thread blocking.
-- Keep dependencies pinned and review native/system dependency requirements.
+- Keep dependencies bounded in pyproject.toml and review native/system dependency requirements.
 - Update the relevant specification when implementation reveals a genuine mismatch.
 
 ## Delivery expectations

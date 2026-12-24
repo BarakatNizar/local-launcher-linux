@@ -1,60 +1,98 @@
 # Local Launcher Linux
 
-A native Linux desktop application for managing local `llama.cpp` runtimes, GGUF models, workspaces, configurations, inference sessions, monitoring, and benchmarks.
+A native Linux desktop application for managing local llama.cpp runtimes, GGUF models, workspaces, configurations, inference sessions, monitoring, and benchmarks.
 
-**Project status:** Planning / specification  
-**Specification baseline:** v1.0  
-**Initial target:** Kali Linux x86_64  
-**Primary engine:** llama.cpp  
-**Repository currently contains planning artifacts only.**
+Version: 0.1.0  
+Target: Kali Linux x86_64, Python 3.11+  
+Status: Usable initial implementation; machine-specific and clean-install validation remains required.
 
-## Product goal
+## Implemented
 
-Make local AI inference easier to configure, launch, monitor, and benchmark without requiring users to manage every workflow manually from a terminal. This is a local runtime-management application, not a general-purpose chat client.
+- Native PySide6 desktop interface.
+- User-local Python virtual environment; system Python is not modified.
+- SQLite persistence for workspaces, model references, runtimes, profiles, sessions, events, and benchmark runs.
+- GGUF header metadata inspection without loading model weights.
+- Managed llama.cpp CPU and Vulkan source builds from a selected upstream ref.
+- Discovery and registration of external llama-server, llama-cli, and llama-bench executables.
+- Runtime help inspection, common configuration controls, and raw argument entry.
+- llama-server process management with health polling and logs.
+- Interactive llama-cli sessions using a Linux PTY.
+- Native llama-bench invocation.
+- Sequential OpenAI-compatible HTTP benchmark.
+- Diagnostics, application events, and SQLite backup.
 
-## Approved v1 decisions
+## Install on Kali
 
-| Area | Decision |
-|---|---|
-| Runtime management | Application-managed llama.cpp installations; external installations may be discovered and registered |
-| Execution modes | Server and CLI: `llama-server` and `llama-cli` logical capabilities |
-| Benchmarking | `llama-bench` plus application-level server benchmarks |
-| Compute backends | CPU baseline and Vulkan |
-| Configuration UX | Advanced interface by default |
-| Persistence | SQLite |
-| Interface | Native desktop GUI |
-| Python dependencies | Isolated application environment; never modify system Python |
+Install prerequisites using APT. The installer does not use sudo or install operating-system packages.
 
-## Specification documents
+    sudo apt update
+    sudo apt install python3 python3-venv python3-pip git cmake ninja-build build-essential
 
-The following documents form the v1 implementation contract:
+For Vulkan builds, also install Vulkan development headers/tools and a driver/ICD appropriate for your hardware:
 
-1. [Project specification and scope](docs/SPECIFICATION.md)
-2. [Architecture and module boundaries](docs/ARCHITECTURE.md)
-3. [Decision records and assumptions](docs/DECISIONS.md)
-4. [Data model and persistence](docs/DATA_MODEL.md)
-5. [Runtime manager](docs/RUNTIME_MANAGER.md)
-6. [Configuration engine](docs/CONFIGURATION_ENGINE.md)
-7. [Execution manager](docs/EXECUTION_MANAGER.md)
-8. [Benchmarking and monitoring](docs/BENCHMARKING_AND_MONITORING.md)
-9. [Installation and packaging](docs/INSTALLATION_AND_PACKAGING.md)
-10. [User interface specification](docs/USER_INTERFACE.md)
-11. [Security and reliability](docs/SECURITY_AND_RELIABILITY.md)
-12. [Testing and acceptance criteria](docs/TESTING_AND_ACCEPTANCE.md)
-13. [Implementation roadmap](docs/IMPLEMENTATION_ROADMAP.md)
-14. [Coding-agent implementation instructions](AGENTS.md)
+    sudo apt install libvulkan-dev vulkan-tools
 
-## Implementation rules
+From the repository root:
 
-- Implement only against the scope and acceptance criteria in these documents.
-- Preserve owner-approved v1 decisions unless the project owner changes them.
-- Treat choices marked Proposed or Open in [DECISIONS.md](docs/DECISIONS.md) as unresolved; do not silently promote them to approved decisions.
-- Keep GUI code separate from domain logic, persistence, and process execution.
-- Never install Python packages into system Python or use `--break-system-packages`.
-- Never construct shell command strings from user input; invoke executables with argument arrays.
-- Record the exact runtime, executable capabilities, model identity, configuration snapshot, and environment for every execution.
-- Update documentation and tests whenever an approved decision changes.
+    bash scripts/install.sh
 
-## Current repository state
+Launch:
 
-This repository contains planning documentation only. No application code, dependency manifest, installer, database, or runtime manager has been implemented.
+    ~/.local/bin/local-launcher
+
+The installer creates an application-only environment at ~/.local/share/local-launcher-linux/venv. The application database, managed runtimes, and logs use user-level XDG directories.
+
+To remove only the application environment and launcher:
+
+    bash scripts/uninstall.sh
+
+The database, logs, and managed runtime builds are preserved by the uninstaller.
+
+## Development
+
+    python3 -m venv .venv
+    source .venv/bin/activate
+    python -m pip install --upgrade pip
+    python -m pip install -e '.[dev]'
+    python -m local_launcher
+
+Run tests:
+
+    pytest
+
+Run the repository check:
+
+    bash scripts/check.sh
+
+## First use
+
+1. Open Runtime Manager.
+2. Build a CPU runtime first.
+3. Install Vulkan development headers and a working driver/ICD before attempting a Vulkan build.
+4. Register an existing local GGUF file under Workspaces & Models.
+5. Open Configuration Studio and select workspace, model, runtime, and server/CLI mode.
+6. Review executable help and common controls. Use Additional arguments for other supported flags.
+7. Validate and launch. Server sessions default to 127.0.0.1.
+8. Use Sessions to inspect output, send input to an interactive CLI session, or stop a process.
+9. Use Benchmark Lab for llama-bench or a sequential HTTP benchmark against a running server.
+
+## Runtime build details
+
+Managed runtimes are built from the official llama.cpp repository and recorded by source commit and backend. CPU and Vulkan builds have independent directories and can coexist. A failed build is retained for diagnostics and does not overwrite a working runtime.
+
+The current upstream Vulkan build guide uses the GGML_VULKAN CMake option and requires Vulkan headers and loader development support. Requirements can change, so the build output is authoritative for the selected source commit.
+
+## Known limitations of 0.1.0
+
+- Configuration Studio provides common typed controls and raw arguments; it does not yet render every discovered flag as an individual typed control or expose every server API request field.
+- Executable help is displayed, but it is not yet normalized into a complete typed capability registry.
+- Runtime source builds are implemented, but CPU and Vulkan builds have not been executed on the project owner's Kali machine from this environment.
+- Vulkan availability and actual offload depend on the local driver, loader, device, model, and memory.
+- Full Prometheus/slot telemetry dashboards are not implemented.
+- HTTP benchmarking is sequential and non-streaming; it does not measure TTFT, concurrency, or latency percentiles.
+- Interactive CLI uses a PTY while the GUI is running; PTY reattachment after application termination is not implemented.
+- Sharded model sets, MMProj/LoRA companion assets, full checksums, model downloading, credential vault, and runtime garbage collection are not implemented.
+- The initial database schema exists; future schema updates must add versioned migrations.
+- Further UX, accessibility, failure-state, and clean-machine testing is required.
+
+See docs/IMPLEMENTATION_STATUS.md, docs/IMPLEMENTATION_ROADMAP.md, and AGENTS.md.

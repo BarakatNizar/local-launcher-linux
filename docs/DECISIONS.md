@@ -14,23 +14,29 @@ This document separates owner-approved decisions from technical recommendations 
 | ADR-006 | The product is a desktop GUI application. | Approved |
 | ADR-007 | Python dependencies must be isolated from system Python. | Approved |
 | ADR-008 | Initial platform target is Kali Linux x86_64. | Approved |
+| ADR-009 | Python 3.11+ application. | Approved |
+| ADR-010 | PySide6 / Qt 6 desktop GUI. | Approved |
+| ADR-011 | Python standard-library sqlite3; no ORM in v1. | Approved |
+| ADR-012 | Versioned application-managed SQL schema migrations. | Approved |
+| ADR-013 | Standard-library validation; typed application models where useful. | Approved |
+| ADR-014 | QThread for UI workers and subprocess/PTY for native execution. | Approved |
+| ADR-015 | XDG user data/state/cache directories. | Approved |
+| ADR-016 | User-local installer using isolated venv. | Approved |
+| ADR-017 | Source-build managed runtimes in v1; prebuilt runtime downloads are deferred. | Approved |
+| ADR-018 | Stop application-managed sessions before GUI close in v1. | Approved |
+| ADR-019 | User-local installation only in v1. | Approved |
+| ADR-020 | Xfce is the initial desktop environment test target. | Approved
 
 ## 2. Proposed technical baseline
 
-These recommendations were proposed during planning. They are useful defaults but are not separately owner-confirmed decisions.
+The v1 implementation baseline has been selected by the project decision maker and promoted to Approved records above. These are the remaining optional proposals.
 
 | ID | Proposal | Reason | Status |
 |---|---|---|---|
-| PROP-001 | Python 3 application. | Native Linux integration and user requirement for isolated Python dependencies. | Proposed |
-| PROP-002 | PySide6 / Qt 6 GUI. | Mature native desktop widgets, threading, and Linux integration. | Proposed |
-| PROP-003 | SQLAlchemy 2 for persistence. | Explicit data models and transaction management. | Proposed |
-| PROP-004 | Alembic for SQLite schema migrations. | Versioned, reversible schema evolution where supported. | Proposed |
-| PROP-005 | Pydantic for boundary/configuration validation. | Typed validation and structured errors. | Proposed |
-| PROP-006 | Qt worker threads for GUI tasks; subprocess/PTY for native processes. | Keep the GUI responsive while preserving Linux process control. | Proposed |
-| PROP-007 | User-space application data under XDG directories. | Avoid unnecessary system-wide state. | Proposed |
-| PROP-008 | First distribution target is a user-local installer; evaluate .deb and AppImage after packaging proof. | Keep the first install path simple and reversible. | Proposed |
+| PROP-009 | Consider an ORM only if query complexity justifies it. | Keep v1 dependency set small. | Proposed |
+| PROP-010 | Evaluate .deb and AppImage after the user-local installer is validated. | Packaging compatibility must be demonstrated on target systems. | Proposed |
 
-Before Stage 1 implementation, confirm or replace these proposed choices. A change should be recorded here with date, rationale, consequences, and migration implications.
+These remaining proposals are not required for v1. A later packaging or persistence enhancement must be recorded with rationale and compatibility implications.
 
 ## 3. Technical constraints
 
@@ -50,12 +56,7 @@ Before Stage 1 implementation, confirm or replace these proposed choices. A chan
 
 | ID | Question | Default recommendation | Needed by |
 |---|---|---|---|
-| OPEN-001 | Confirm Python + PySide6 as the implementation stack? | Approve proposed baseline. | Stage 1 |
-| OPEN-002 | Confirm SQLAlchemy + Alembic + Pydantic? | Approve proposed baseline. | Stage 1 |
-| OPEN-003 | Should managed source builds be the only supported install method, or should signed prebuilt releases also be supported? | Support source builds first; add prebuilt artifacts only after provenance/compatibility rules are defined. | Stage 2 |
-| OPEN-004 | Should a server be allowed to remain running after the GUI closes? | Offer explicit Stop all / Leave managed sessions running choice. | Stage 5 |
-| OPEN-005 | Which desktop environments must be tested beyond the current Kali environment? | Xfce first; additional environments best-effort until selected. | Packaging |
-| OPEN-006 | Should the application support system-wide installation? | User-local install first. | Packaging |
+| OPEN-005 | Which desktop environments should be tested beyond Xfce? | Add GNOME/KDE test coverage after v1 baseline. | Post-v1 |
 
 ## 5. Change control
 
