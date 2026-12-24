@@ -44,6 +44,8 @@ Do not execute an unreviewed remote installer script through a shell.
 
 ## 4. Build profiles
 
+The managed build must explicitly enable the common library and tools (`LLAMA_BUILD_COMMON=ON`, `LLAMA_BUILD_TOOLS=ON`) in addition to the server target. Disable upstream tests/examples for the packaged runtime build. A runtime is not Ready unless all three logical v1 executables—server, CLI, and benchmark—are present and their paths are recorded.
+
 ### CPU
 
 - Use upstream's documented default CPU build configuration.
@@ -54,7 +56,7 @@ Do not execute an unreviewed remote installer script through a shell.
 
 ### Vulkan
 
-- Configure the upstream Vulkan backend using the option supported by the pinned source revision (currently documented as GGML_VULKAN).
+- Configure the upstream Vulkan backend using the option supported by the pinned source revision (currently documented as GGML_VULKAN). Check the CMake version against the selected revision's documented Vulkan requirements before starting the build.
 - Check build-time Vulkan development headers and loader.
 - Detect the runtime Vulkan loader, ICD, and physical device separately.
 - Record device name, vendor/device identifiers, driver, API version, and capabilities where obtainable.

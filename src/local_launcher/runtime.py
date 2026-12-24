@@ -115,8 +115,11 @@ class RuntimeBuilder:
                 "cmake", "-S", str(source), "-B", str(build), "-G", "Ninja",
                 "-DCMAKE_BUILD_TYPE=Release",
                 f"-DGGML_VULKAN={'ON' if backend == 'vulkan' else 'OFF'}",
+                "-DLLAMA_BUILD_COMMON=ON",
+                "-DLLAMA_BUILD_TOOLS=ON",
                 "-DLLAMA_BUILD_SERVER=ON",
                 "-DLLAMA_BUILD_TESTS=OFF",
+                "-DLLAMA_BUILD_EXAMPLES=OFF",
             ]
             run_streamed(cmake_args, output=emit)
             parallel = jobs or max(1, min(4, os.cpu_count() or 2))
@@ -125,8 +128,9 @@ class RuntimeBuilder:
             server = self._find(build / "bin", "llama-server")
             cli = self._find(build / "bin", "llama-cli")
             bench = self._find(build / "bin", "llama-bench")
-            if not server or not cli:
-                raise RuntimeError("Build finished but llama-server or llama-cli is missing in build/bin.")
+            if not server or not cli or not bench:
+                missing_tools = [name for name, path in (("llama-server", server), ("llama-cli", cli), ("llama-bench", bench)) if not path]
+                raise RuntimeError("Build finished but required tools are missing from build/bin: " + ", ".join(missing_tools))
             version = tool_version(server or cli)
             if not version:
                 raise RuntimeError("Built runtime did not return version information.")
