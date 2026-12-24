@@ -4,30 +4,30 @@ A native Linux desktop application for managing local `llama.cpp` runtimes, GGUF
 
 **Project status:** Planning / specification  
 **Specification baseline:** v1.0  
-**Initial target:** Kali Linux, x86_64  
+**Initial target:** Kali Linux x86_64  
 **Primary engine:** llama.cpp  
-**No application implementation is included in this planning baseline.**
+**Repository currently contains planning artifacts only.**
 
 ## Product goal
 
-Make local AI inference easier to configure, launch, monitor, and benchmark without requiring users to manage every workflow manually from a terminal. The application is a management environment for local llama.cpp runtimes; it is not intended to be a general-purpose chat client.
+Make local AI inference easier to configure, launch, monitor, and benchmark without requiring users to manage every workflow manually from a terminal. This is a local runtime-management application, not a general-purpose chat client.
 
 ## Approved v1 decisions
 
 | Area | Decision |
 |---|---|
-| Runtime management | Application-managed llama.cpp installations; external installations may also be discovered |
-| Execution modes | `llama-server` and `llama-cli` |
+| Runtime management | Application-managed llama.cpp installations; external installations may be discovered and registered |
+| Execution modes | Server and CLI: `llama-server` and `llama-cli` logical capabilities |
 | Benchmarking | `llama-bench` plus application-level server benchmarks |
 | Compute backends | CPU baseline and Vulkan |
 | Configuration UX | Advanced interface by default |
 | Persistence | SQLite |
-| Desktop GUI | Native desktop GUI |
-| Python dependencies | Isolated application environment; do not modify system Python |
+| Interface | Native desktop GUI |
+| Python dependencies | Isolated application environment; never modify system Python |
 
 ## Specification documents
 
-The documents below are the implementation contract for v1. Read them in this order:
+The following documents form the v1 implementation contract:
 
 1. [Project specification and scope](docs/SPECIFICATION.md)
 2. [Architecture and module boundaries](docs/ARCHITECTURE.md)
@@ -42,18 +42,19 @@ The documents below are the implementation contract for v1. Read them in this or
 11. [Security and reliability](docs/SECURITY_AND_RELIABILITY.md)
 12. [Testing and acceptance criteria](docs/TESTING_AND_ACCEPTANCE.md)
 13. [Implementation roadmap](docs/IMPLEMENTATION_ROADMAP.md)
+14. [Coding-agent implementation instructions](AGENTS.md)
 
 ## Implementation rules
 
-- Implement only after reviewing the specification and its decision statuses.
-- Preserve the approved v1 scope unless the project owner explicitly changes it.
-- Do not add cloud services, containers, remote execution, model downloading, training, or fine-tuning to v1.
+- Implement only against the scope and acceptance criteria in these documents.
+- Preserve owner-approved v1 decisions unless the project owner changes them.
+- Treat choices marked Proposed or Open in [DECISIONS.md](docs/DECISIONS.md) as unresolved; do not silently promote them to approved decisions.
 - Keep GUI code separate from domain logic, persistence, and process execution.
-- Do not install Python packages into system Python or use `--break-system-packages`.
+- Never install Python packages into system Python or use `--break-system-packages`.
 - Never construct shell command strings from user input; invoke executables with argument arrays.
-- Record the exact runtime, executable capability set, configuration snapshot, model identity, and environment for every execution.
-- Update documentation and tests when an approved architectural decision changes.
+- Record the exact runtime, executable capabilities, model identity, configuration snapshot, and environment for every execution.
+- Update documentation and tests whenever an approved decision changes.
 
 ## Current repository state
 
-This repository contains planning documentation only. There is no application code, dependency manifest, installer, database, or runtime manager yet.
+This repository contains planning documentation only. No application code, dependency manifest, installer, database, or runtime manager has been implemented.
