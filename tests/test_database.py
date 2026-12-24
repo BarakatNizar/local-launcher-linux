@@ -106,8 +106,6 @@ def test_workspace_rename_archive_and_last_workspace_guard(tmp_path: Path) -> No
     archived = db.query("SELECT archived_at FROM workspaces WHERE id=?", (second_id,))
     assert archived[0]["archived_at"]
     assert db.archived_workspaces()[0]["id"] == second_id
-    db.restore_workspace(second_id)
-    assert any(item["id"] == second_id for item in db.workspaces())
 
     try:
         db.archive_workspace(first["id"])
@@ -115,6 +113,9 @@ def test_workspace_rename_archive_and_last_workspace_guard(tmp_path: Path) -> No
         assert "At least one active workspace" in str(exc)
     else:
         raise AssertionError("Archiving the last active workspace must be rejected")
+
+    db.restore_workspace(second_id)
+    assert any(item["id"] == second_id for item in db.workspaces())
 
 
 def test_model_unlink_keeps_global_model_registration(tmp_path: Path) -> None:
