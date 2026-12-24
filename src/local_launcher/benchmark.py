@@ -45,7 +45,8 @@ def run_http_benchmark(url: str, model: str, prompt: str,
         raise ValueError("Request count must be between 1 and 100.")
     started_at = datetime.now(timezone.utc).isoformat()
     samples = []
-    endpoint = url.rstrip("/") + "/v1/chat/completions"
+    base_url = url.rstrip("/")
+    endpoint = (base_url + "/chat/completions") if base_url.endswith("/v1") else (base_url + "/v1/chat/completions")
     for index in range(requests_count):
         payload = {
             "model": model or "local-model",

@@ -6,6 +6,8 @@ import os
 import re
 import shlex
 import shutil
+import socket
+import ipaddress
 import sys
 import threading
 from datetime import datetime, timezone
@@ -915,6 +917,18 @@ class MainWindow(QMainWindow):
         else:
             raise ValueError("The selected executable does not advertise a model path option.")
 
+        if runtime["backend"] == "cpu" and self.config_gpu_layers.value() > 0:
+            raise ValueError("GPU layers are not valid for a CPU-only runtime.")
+        if mode == "server":
+            host = self.config_host.text().strip()
+            if not host:
+                raise ValueError("Server host cannot be empty.")
+            if host != "localhost":
+                try:
+                    ipaddress.ip_address(host)
+                except ValueError as exc:
+                    raise ValueError("Server host must be localhost or a valid IP address.") from exc
+
         config = {
             "workspace_id": workspace_id, "model_id": model["id"], "runtime_id": runtime["id"],
             "mode": mode, "profile_name": self.profile_name.text().strip() or "Default profile",
@@ -934,8 +948,11 @@ class MainWindow(QMainWindow):
         add(("--threads", "-t"), config["threads"], config["threads"] > 0)
         add(("--n-gpu-layers", "-ngl"), config["gpu_layers"], config["gpu_layers"] > 0)
         if mode == "server":
-            add(("--host",), config["host"])
-            add(("--port",), config["port"])
+            host_flag = self._flag(help_text, ("--host",))
+            port_flag = self._flag(help_text, ("--port",))
+            if not host_flag or not port_flag:
+                raise ValueError("This server executable does not expose both --host and --port.")
+            args.extend([host_flag, config["host"], port_flag, str(config["port"])])
             if self._flag(help_text, ("--metrics",)) and "--metrics" not in args:
                 args.append("--metrics")
         add(("--temp",), config["temperature"])
@@ -1041,6 +1058,16 @@ class MainWindow(QMainWindow):
         mode = self.config_mode.currentText()
         try:
             args, config, refs = self._build_command(mode)
+            if mode == "server":
+                bind_host = "127.0.0.1" if config["host"] == "localhost" else config["host"]
+                family = socket.AF_INET6 if ":" in bind_host else socket.AF_INET
+                try:
+                    with socket.socket(family, socket.SOCK_STREAM) as probe:
+                        probe.bind((bind_host, config["port"]))
+                except OSError as exc:
+                    raise ValueError(
+                        f"Port {config['port']} is not available on {config['host']}: {exc}"
+                    ) from exc
             if mode == "server" and config["host"] not in {"127.0.0.1", "localhost", "::1"}:
                 answer = QMessageBox.warning(
                     self, "Network exposure",
@@ -1286,9 +1313,13 @@ class MainWindow(QMainWindow):
     def _http_benchmark_complete(self, result: dict) -> None:
         self.bench_output.appendPlainText(json.dumps(result, indent=2, ensure_ascii=False))
         parsed = urlparse(result.get("endpoint", ""))
+        loopback_hosts = {"127.0.0.1", "localhost", "::1"}
+        local_bind_hosts = loopback_hosts | {"0.0.0.0", "::"}
         managed_session = next(
             (session for session in self.db.sessions(300)
-             if session["mode"] == "server" and session["status"] == "RUNNING"
+             if parsed.hostname in loopback_hosts
+             and session["mode"] == "server" and session["status"] == "RUNNING"
+             and session["host"] in local_bind_hosts
              and session["port"] == parsed.port),
             None,
         )

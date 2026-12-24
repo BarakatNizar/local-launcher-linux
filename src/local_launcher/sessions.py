@@ -40,17 +40,19 @@ class ManagedSession:
                 start_new_session=True, close_fds=True,
             )
             os.close(slave)
-            threading.Thread(target=self._pty_reader, daemon=True).start()
         else:
             self.process = subprocess.Popen(
                 self.command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, start_new_session=True, bufsize=0,
             )
+        self.on_state("STARTING")
+        if self.interactive:
+            threading.Thread(target=self._pty_reader, daemon=True).start()
+        else:
             threading.Thread(target=self._pipe_reader, daemon=True).start()
         threading.Thread(target=self._watch_process, daemon=True).start()
         if self.health_url:
             threading.Thread(target=self._watch_health, daemon=True).start()
-        self.on_state("STARTING")
         return self.process.pid
 
     def _write_log(self, text: str) -> None:
@@ -73,27 +75,30 @@ class ManagedSession:
             self._emit(chunk)
 
     def _pty_reader(self) -> None:
-        if self.master_fd is None:
+        descriptor = self.master_fd
+        if descriptor is None:
             return
-        while True:
-            try:
-                data = os.read(self.master_fd, 4096)
-                if not data:
+        try:
+            while True:
+                try:
+                    data = os.read(descriptor, 4096)
+                    if not data:
+                        break
+                    self._emit(data)
+                except OSError:
                     break
-                self._emit(data)
+        finally:
+            try:
+                os.close(descriptor)
             except OSError:
-                break
+                pass
+            if self.master_fd == descriptor:
+                self.master_fd = None
 
     def _watch_process(self) -> None:
         if not self.process:
             return
         code = self.process.wait()
-        if self.master_fd is not None:
-            try:
-                os.close(self.master_fd)
-            except OSError:
-                pass
-            self.master_fd = None
         self.on_state("STOPPED" if self._stopping or code == 0 else "CRASHED")
         self.on_exit(code)
 

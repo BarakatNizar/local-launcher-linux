@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_HOME="$HOME/.local/share/local-launcher-linux"
+APP_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/local-launcher-linux"
 BIN_DIR="$HOME/.local/bin"
-DESKTOP_DIR="$HOME/.local/share/applications"
+DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 PYTHON_BIN="python3"
 
 command -v "$PYTHON_BIN" >/dev/null 2>&1 || {

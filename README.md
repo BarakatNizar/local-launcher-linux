@@ -15,8 +15,8 @@ Status: Initial usable build for developer testing. Target-machine and GPU valid
 - GGUF v2/v3 metadata header inspection without loading model weights.
 - Managed llama.cpp CPU and Vulkan source builds from an upstream ref, with source commit manifests and logs.
 - PATH discovery and manual registration of external llama-server, llama-cli, and llama-bench executables.
-- Runtime help parsing, editable rows for discovered flags, common typed controls, and raw argument support.
-- Server process lifecycle, health polling, loopback default, on-demand /metrics, /slots, and /proc process diagnostics.
+- Runtime help parsing, editable rows for discovered flags, common typed controls, raw argument support, save/load profile revisions, and argument previews.
+- Server process lifecycle, health polling, loopback default, port conflict precheck, on-demand /metrics, /slots, and /proc process diagnostics.
 - Interactive CLI PTY sessions.
 - Native llama-bench with configurable prompt/generation lengths and repetitions.
 - Sequential non-streaming OpenAI-compatible HTTP benchmark, persisted when it matches a managed server session.

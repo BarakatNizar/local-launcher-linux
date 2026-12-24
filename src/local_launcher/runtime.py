@@ -107,6 +107,7 @@ class RuntimeBuilder:
             run_streamed(["git", "-C", str(source), "remote", "add", "origin", UPSTREAM], output=emit)
             run_streamed(["git", "-C", str(source), "fetch", "--depth", "1", "origin", source_ref], output=emit)
             run_streamed(["git", "-C", str(source), "checkout", "--detach", "FETCH_HEAD"], output=emit)
+            run_streamed(["git", "-C", str(source), "submodule", "update", "--init", "--recursive", "--depth", "1"], output=emit)
             commit = subprocess.check_output(
                 ["git", "-C", str(source), "rev-parse", "HEAD"], text=True, timeout=10
             ).strip()
@@ -127,11 +128,24 @@ class RuntimeBuilder:
             if not server or not cli:
                 raise RuntimeError("Build finished but llama-server or llama-cli is missing in build/bin.")
             version = tool_version(server or cli)
+            if not version:
+                raise RuntimeError("Built runtime did not return version information.")
+            for label, executable in (("server", server), ("cli", cli)):
+                probe = subprocess.run([executable, "--help"], capture_output=True,
+                                       text=True, timeout=20, check=False)
+                if probe.returncode != 0 or not (probe.stdout or probe.stderr).strip():
+                    raise RuntimeError(f"Built {label} executable failed its help smoke test.")
+            device_probe = ""
+            if backend == "vulkan":
+                probe = subprocess.run([server, "--list-devices"], capture_output=True,
+                                       text=True, timeout=30, check=False)
+                device_probe = (probe.stdout or "") + (probe.stderr or "")
             manifest = {
                 "schema_version": 1, "id": ident, "upstream": UPSTREAM,
                 "source_ref": source_ref, "source_commit": commit, "backend": backend,
                 "build_type": "Release", "cmake_options": cmake_args[5:],
                 "server": server, "cli": cli, "bench": bench or "", "version": version,
+                "vulkan_device_probe": device_probe,
                 "build_log": str(log_path),
                 "installed_at": datetime.now(timezone.utc).isoformat(),
             }

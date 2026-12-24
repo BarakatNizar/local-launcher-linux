@@ -10,7 +10,7 @@ This records code present in the repository. It does not imply validation on the
 | GUI | Dashboard, Workspaces & Models, Runtime Manager, Configuration Studio, Sessions, Benchmark Lab, Logs & Diagnostics |
 | Persistence | SQLite schema v2, profile revision history, workspaces, models, runtimes, sessions, events, benchmarks, backup |
 | Models | Single-file GGUF v2/v3 header inspection and reference registration |
-| Runtime | CPU/Vulkan source build worker, pinned source commit manifest, build logs, PATH and manual external registration |
+| Runtime | CPU/Vulkan source build worker, pinned source commit and submodule checkout, executable help/version smoke tests, Vulkan device probe, manifest, build logs, PATH and manual external registration |
 | Capabilities | Conservative help parser; dynamically generated value/toggle controls; common typed fields; raw arguments |
 | Server | Managed process, health polling, loopback default, on-demand /metrics, /slots, and /proc process info |
 | CLI | Managed PTY process, terminal output, text input, stop |
