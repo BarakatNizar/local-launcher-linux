@@ -19,7 +19,7 @@ Status: Initial usable build for developer testing. Target-machine and GPU valid
 - Server process lifecycle, health polling, loopback default, port conflict precheck, on-demand /metrics, /slots, and /proc process diagnostics.
 - Interactive CLI PTY sessions.
 - Native llama-bench with configurable prompt/generation lengths and repetitions.
-- Sequential non-streaming OpenAI-compatible HTTP benchmark, persisted when it matches a managed server session.
+- Sequential non-streaming OpenAI-compatible HTTP benchmark, persisted when it matches a managed server session, with saved benchmark history in the GUI.
 - Structured events, per-session logs, diagnostics, and SQLite backup.
 
 ## Install on Kali

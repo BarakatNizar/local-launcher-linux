@@ -8,7 +8,7 @@ usage: llama-server [options]
   -c, --ctx-size N            context size (default: 4096)
   --metrics                   enable Prometheus metrics
   --cache-type-k TYPE         KV cache type
-  --no-mmap                   disable mmap
+  -i, --interactive           interactive input\n  --no-mmap                   disable mmap
 """
     options = {item.canonical: item for item in parse_help_options(help_text)}
     assert options["--model"].aliases == ("-m", "--model")
@@ -16,7 +16,7 @@ usage: llama-server [options]
     assert options["--model"].value_hint == "FNAME"
     assert options["--ctx-size"].takes_value
     assert not options["--metrics"].takes_value
-    assert not options["--no-mmap"].takes_value
+    assert not options["--no-mmap"].takes_value\n    assert options["--interactive"].aliases == ("-i", "--interactive")\n    assert not options["--interactive"].takes_value
     assert options["--cache-type-k"].takes_value
 
 

@@ -1055,6 +1055,14 @@ class MainWindow(QMainWindow):
             args.extend([host_flag, config["host"], port_flag, str(config["port"])])
             if self._flag(help_text, ("--metrics",)) and "--metrics" not in args:
                 args.append("--metrics")
+        else:
+            interactive_flag = self._flag(help_text, ("-i", "--interactive"))
+            if not interactive_flag:
+                raise ValueError(
+                    "The selected llama-cli executable does not advertise interactive input. "
+                    "Choose a compatible CLI runtime."
+                )
+            args.append(interactive_flag)
         add(("--temp",), config["temperature"])
         add(("--top-p",), config["top_p"])
         add(("--top-k",), config["top_k"])

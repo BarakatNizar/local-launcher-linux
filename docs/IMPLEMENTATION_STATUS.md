@@ -13,7 +13,7 @@ This records code present in the repository. It does not imply validation on the
 | Runtime | CPU/Vulkan source build worker, pinned source commit and submodule checkout, executable help/version smoke tests, Vulkan device probe, manifest, build logs, PATH and manual external registration |
 | Capabilities | Conservative help parser; dynamically generated value/toggle controls; common typed fields; raw arguments |
 | Server | Managed process, health polling, loopback default, on-demand /metrics, /slots, and /proc process info |
-| CLI | Managed PTY process, terminal output, text input, stop |
+| CLI | Managed PTY process, explicit advertised interactive flag, terminal output, text input, stop |
 | Benchmark | Configurable llama-bench prompt/generation/repetition options; sequential non-streaming HTTP benchmark with managed-session persistence |
 | Diagnostics | Runtime/system report, SQLite backup, application/runtime/session logs |
 | Tests | Database/profile history/migration, GGUF header, capability parsing, runtime executable discovery, XDG paths, Prometheus parser; GitHub Actions |
