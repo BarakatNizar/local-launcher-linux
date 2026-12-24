@@ -468,7 +468,7 @@ class MainWindow(QMainWindow):
         right_layout.addWidget(self.parameter_table, 3)
         right_layout.addWidget(QLabel("Additional raw arguments (for unclassified or advanced options)"))
         self.extra_arguments = QPlainTextEdit()
-        self.extra_arguments.setPlaceholderText("--flash-attn on\\n--batch-size 512")
+        self.extra_arguments.setPlaceholderText("--flash-attn on\n--batch-size 512")
         right_layout.addWidget(self.extra_arguments, 1)
         right_layout.addWidget(QLabel("Raw executable help"))
         self.capability_text = QPlainTextEdit()
@@ -1369,9 +1369,9 @@ class MainWindow(QMainWindow):
             and not Path(asset["file_path"]).is_file()
         ]
         if required_missing:
-            missing_paths = "\\n".join(asset["file_path"] for asset in required_missing)
+            missing_paths = "\n".join(asset["file_path"] for asset in required_missing)
             raise ValueError(
-                "The GGUF shard set is incomplete. Restore these required files before launch:\\n"
+                "The GGUF shard set is incomplete. Restore these required files before launch:\n"
                 + missing_paths
             )
         if not runtime:
@@ -1602,7 +1602,7 @@ class MainWindow(QMainWindow):
             warnings = config.get("asset_warnings") or []
             preview = shlex.join(args)
             if warnings:
-                preview = "MODEL ASSET WARNINGS\\n" + "\\n".join(warnings) + "\\n\\n" + preview
+                preview = "MODEL ASSET WARNINGS\n" + "\n".join(warnings) + "\n\n" + preview
             self.session_output.setPlainText(preview)
             self.navigate(4)
         except Exception as exc:
@@ -1616,8 +1616,8 @@ class MainWindow(QMainWindow):
                 answer = QMessageBox.warning(
                     self, "Model asset warnings",
                     "Some registered model assets are missing, unavailable or changed. "
-                    "Confirm the model still works before continuing:\\n\\n"
-                    + "\\n".join(config["asset_warnings"]),
+                    "Confirm the model still works before continuing:\n\n"
+                    + "\n".join(config["asset_warnings"]),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No,
                 )

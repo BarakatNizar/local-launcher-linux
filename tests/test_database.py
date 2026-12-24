@@ -366,3 +366,30 @@ def test_create_model_rejects_file_already_registered_as_companion_asset(tmp_pat
         raise AssertionError("A companion asset must not become another model's primary file")
     assert len(db.models()) == before
     assert companion.is_file()
+
+
+def test_schema_v3_migration_adds_assets_and_workspace_metadata(tmp_path: Path) -> None:
+    db_path = tmp_path / "schema-v3.sqlite3"
+    db = Database(db_path)
+    workspace_id = db.workspaces()[0]["id"]
+    model_path = tmp_path / "legacy-v3.gguf"
+    model_path.write_bytes(b"legacy-model")
+    model_id = db.create_model("Legacy v3 model", model_path, {"architecture": "llama"}, workspace_id)
+
+    # Recreate the v3 schema boundary: retain the legacy model row, remove v4+ migrations and asset table.
+    db.execute("DELETE FROM schema_migrations WHERE version>=4")
+    db.execute("DROP TABLE model_assets")
+
+    migrated = Database(db_path)
+    assets = migrated.model_assets(model_id)
+    model = migrated.models(workspace_id)[0]
+
+    assert len(assets) == 1
+    assert assets[0]["asset_type"] == "primary"
+    assert assets[0]["file_path"] == str(model_path.resolve())
+    assert assets[0]["label"] == model_path.stem
+    assert model["display_label"] == "Legacy v3 model"
+    assert model["label_override"] == ""
+    assert model["notes"] == ""
+    assert json.loads(model["tags_json"]) == []
+    assert migrated.query("SELECT MAX(version) AS version FROM schema_migrations")[0]["version"] == 6
