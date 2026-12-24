@@ -16,7 +16,9 @@ usage: llama-server [options]
     assert options["--model"].value_hint == "FNAME"
     assert options["--ctx-size"].takes_value
     assert not options["--metrics"].takes_value
-    assert not options["--no-mmap"].takes_value\n    assert options["--interactive"].aliases == ("-i", "--interactive")\n    assert not options["--interactive"].takes_value
+    assert not options["--no-mmap"].takes_value
+    assert options["--interactive"].aliases == ("-i", "--interactive")
+    assert not options["--interactive"].takes_value
     assert options["--cache-type-k"].takes_value
 
 
