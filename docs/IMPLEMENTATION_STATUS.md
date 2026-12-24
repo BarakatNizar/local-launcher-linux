@@ -6,7 +6,7 @@ This records code present in the repository. It does not imply validation on the
 
 | Area | Current implementation |
 |---|---|
-| Packaging | pyproject, user-local venv installer, launcher, data-preserving uninstaller |
+| Packaging | pyproject, XDG-aware user-local venv installer with llama/build/Vulkan prerequisite diagnostics, launcher, data-preserving uninstaller |
 | GUI | Dashboard, Workspaces & Models, Runtime Manager, Configuration Studio, Sessions, Benchmark Lab, Logs & Diagnostics |
 | Persistence | SQLite schema v2, profile revision history, workspaces, models, runtimes, sessions, events, benchmarks, backup |
 | Models | Single-file GGUF v2/v3 header inspection and reference registration |

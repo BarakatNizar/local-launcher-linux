@@ -14,6 +14,38 @@ command -v "$PYTHON_BIN" >/dev/null 2>&1 || {
   echo "Python 3.11 or newer is required."
   exit 1
 }
+echo
+echo "Checking llama.cpp and native build prerequisites (diagnostic only)..."
+for tool in llama-server llama-cli llama-bench; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    echo "  FOUND: $tool -> $(command -v "$tool")"
+  else
+    echo "  MISSING: $tool (a managed runtime can be built later)"
+  fi
+done
+for tool in git cmake ninja c++; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    echo "  FOUND: $tool -> $(command -v "$tool")"
+  else
+    echo "  MISSING: $tool (required for source-building managed runtimes)"
+  fi
+done
+if command -v vulkaninfo >/dev/null 2>&1; then
+  echo "  FOUND: vulkaninfo"
+else
+  echo "  MISSING: vulkaninfo (optional Vulkan diagnostic tool)"
+fi
+if [[ -r /usr/include/vulkan/vulkan.h || -r /usr/include/x86_64-linux-gnu/vulkan/vulkan.h ]]; then
+  echo "  FOUND: Vulkan development headers"
+else
+  echo "  MISSING: Vulkan development headers (install libvulkan-dev to build Vulkan runtime)"
+fi
+if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'libvulkan.so.1'; then
+  echo "  FOUND: Vulkan loader"
+else
+  echo "  MISSING/UNKNOWN: Vulkan loader"
+fi
+echo
 mkdir -p "$APP_HOME" "$BIN_DIR" "$DESKTOP_DIR"
 if [[ ! -x "$APP_HOME/venv/bin/python" ]]; then
   "$PYTHON_BIN" -m venv "$APP_HOME/venv" || {

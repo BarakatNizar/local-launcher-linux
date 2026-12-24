@@ -32,6 +32,8 @@ User must be able to inspect and configure storage locations where safe. Do not 
 
 ## 4. Two-stage setup
 
+The user-local installer performs a non-fatal prerequisite diagnostic before creating the venv. It reports existing llama-server/llama-cli/llama-bench, Git, CMake, Ninja, C++ compiler, Vulkan headers, Vulkan loader, and vulkaninfo. Missing llama.cpp tools do not block installation because the Runtime Manager can build a managed runtime later. Missing build/Vulkan dependencies are reported with manual APT guidance; the installer never installs system packages itself.
+
 ### Bootstrap installer
 
 1. Detect OS distribution, version, kernel, and architecture.

@@ -430,6 +430,9 @@ class MainWindow(QMainWindow):
         buttons = QHBoxLayout()
         self.saved_profiles = QComboBox()
         self.saved_profiles.setMinimumWidth(210)
+        self.saved_profiles.currentIndexChanged.connect(self.refresh_profile_revisions)
+        self.saved_revisions = QComboBox()
+        self.saved_revisions.setMinimumWidth(70)
         load = button("Load profile")
         save = button("Save profile", True)
         preview = button("Preview arguments")
@@ -440,6 +443,8 @@ class MainWindow(QMainWindow):
         launch.clicked.connect(self.launch_from_config)
         buttons.addWidget(QLabel("Saved profiles"))
         buttons.addWidget(self.saved_profiles)
+        buttons.addWidget(QLabel("Revision"))
+        buttons.addWidget(self.saved_revisions)
         buttons.addWidget(load)
         buttons.addStretch(1)
         buttons.addWidget(save)
@@ -994,6 +999,20 @@ class MainWindow(QMainWindow):
         index = self.saved_profiles.findData(current)
         if index >= 0:
             self.saved_profiles.setCurrentIndex(index)
+        self.refresh_profile_revisions()
+
+    def refresh_profile_revisions(self) -> None:
+        if not hasattr(self, "saved_revisions"):
+            return
+        profile_id = self.saved_profiles.currentData()
+        revisions = self.db.profile_revisions(profile_id) if profile_id else []
+        self.saved_revisions.blockSignals(True)
+        self.saved_revisions.clear()
+        for revision in revisions:
+            self.saved_revisions.addItem(f'r{revision["revision"]}', revision["revision"])
+        if revisions:
+            self.saved_revisions.setCurrentIndex(len(revisions) - 1)
+        self.saved_revisions.blockSignals(False)
 
     def load_profile(self) -> None:
         profile_id = self.saved_profiles.currentData()
@@ -1011,7 +1030,16 @@ class MainWindow(QMainWindow):
         if runtime_index >= 0:
             self.config_runtime.setCurrentIndex(runtime_index)
         self.config_mode.setCurrentText(profile["mode"])
-        config = profile["config"]
+        revision_number = self.saved_revisions.currentData()
+        revisions = self.db.profile_revisions(profile_id)
+        selected_revision = next(
+            (item for item in revisions if item["revision"] == revision_number),
+            revisions[-1] if revisions else None,
+        )
+        if selected_revision is None:
+            QMessageBox.warning(self, "Missing revision", "The selected profile has no saved revisions.")
+            return
+        config = selected_revision["config"]
         self.profile_name.setText(profile["name"])
         self.config_host.setText(config.get("host", "127.0.0.1"))
         self.config_port.setValue(int(config.get("port", 9090)))
@@ -1033,7 +1061,8 @@ class MainWindow(QMainWindow):
                 editor.setText(str(value))
             elif isinstance(editor, QCheckBox):
                 editor.setChecked(bool(value))
-        self._log("INFO", "configuration", f'Loaded profile: {profile["name"]}')
+        self._log("INFO", "configuration",
+                  f'Loaded profile: {profile["name"]} revision {selected_revision["revision"]}')
 
     def save_profile(self) -> None:
         try:

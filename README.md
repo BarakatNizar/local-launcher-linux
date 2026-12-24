@@ -41,7 +41,7 @@ Launch:
 
     ~/.local/bin/local-launcher
 
-The installer creates an isolated environment at ~/.local/share/local-launcher-linux/venv. Database and runtimes use user XDG data directories; logs use XDG state.
+The installer first reports existing llama.cpp executables, compiler/build tools, Vulkan headers, loader, and vulkaninfo status. Missing llama.cpp is non-fatal because a managed runtime can be built later. It creates an isolated environment at ~/.local/share/local-launcher-linux/venv (or the configured XDG_DATA_HOME). Database and runtimes use user XDG data directories; logs use XDG state.
 
 To remove only the application environment and launcher while preserving user database/logs/runtimes:
 
