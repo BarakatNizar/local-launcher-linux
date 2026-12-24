@@ -7,7 +7,7 @@ This records code present in the repository. It does not imply validation on the
 | Area | Current implementation |
 |---|---|
 | Packaging | pyproject, XDG-aware user-local venv installer with llama/build/Vulkan prerequisite diagnostics, launcher, data-preserving uninstaller |
-| GUI | Dashboard, workspace create/rename/archive, model registration/unlink, Runtime Manager, Configuration Studio with revision picker, Sessions, Benchmark Lab, Logs & Diagnostics |
+| GUI | Dashboard, workspace create/rename/archive/restore, model registration/unlink, Runtime Manager, Configuration Studio with revision picker, Sessions with endpoint column, Benchmark Lab, Logs & Diagnostics |
 | Persistence | SQLite schema v2, profile revision history, workspaces, models, runtimes, sessions, events, benchmarks, backup |
 | Models | Single-file GGUF v2/v3 header inspection and reference registration |
 | Runtime | CPU/Vulkan source build worker, pinned source commit and submodule checkout, executable help/version smoke tests, Vulkan device probe, manifest, build logs, PATH and manual external registration |

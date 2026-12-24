@@ -304,9 +304,11 @@ class MainWindow(QMainWindow):
         create = button("New workspace", True)
         rename = button("Rename")
         archive = button("Archive")
+        restore = button("Restore archived")
         create.clicked.connect(self.create_workspace)
         rename.clicked.connect(self.rename_workspace)
         archive.clicked.connect(self.archive_workspace)
+        restore.clicked.connect(self.restore_archived_workspace)
         add_model = button("Register GGUF")
         unlink_model = button("Unlink selected model")
         add_model.clicked.connect(self.add_model)
@@ -314,6 +316,7 @@ class MainWindow(QMainWindow):
         top.addWidget(create)
         top.addWidget(rename)
         top.addWidget(archive)
+        top.addWidget(restore)
         top.addWidget(add_model)
         top.addWidget(unlink_model)
         layout.addLayout(top)
@@ -479,7 +482,7 @@ class MainWindow(QMainWindow):
         actions.addWidget(stop_all)
         actions.addStretch(1)
         layout.addLayout(actions)
-        self.sessions_table = make_table(["Mode", "Workspace", "Model", "Status", "PID", "Started", "Session ID"])
+        self.sessions_table = make_table(["Mode", "Workspace", "Model", "Status", "PID", "Endpoint", "Started", "Session ID"])
         self.sessions_table.itemSelectionChanged.connect(self.session_selected)
         layout.addWidget(self.sessions_table, 1)
         cli_group = QGroupBox("Interactive CLI input")
@@ -679,6 +682,24 @@ class MainWindow(QMainWindow):
             self.refresh_workspaces()
         except Exception as exc:
             QMessageBox.warning(self, "Archive failed", str(exc))
+
+    def restore_archived_workspace(self) -> None:
+        archived = self.db.archived_workspaces()
+        if not archived:
+            QMessageBox.information(self, "No archived workspaces", "There are no archived workspaces to restore.")
+            return
+        labels = [f'{item["name"]} · {item["id"][:8]}' for item in archived]
+        selected, ok = QInputDialog.getItem(
+            self, "Restore workspace", "Select an archived workspace:", labels, 0, False
+        )
+        if not ok or not selected:
+            return
+        selected_id = archived[labels.index(selected)]["id"]
+        try:
+            self.db.restore_workspace(selected_id)
+            self.refresh_workspaces()
+        except Exception as exc:
+            QMessageBox.warning(self, "Restore failed", str(exc))
 
     def unlink_selected_model(self) -> None:
         workspace_id = self.workspace_combo.currentData()
@@ -1247,10 +1268,20 @@ class MainWindow(QMainWindow):
         workspaces = {w["id"]: w["name"] for w in self.db.workspaces()}
         models = {m["id"]: m["label"] for m in self.db.models()}
         for r, item in enumerate(rows):
+            endpoint = ""
+            if item["mode"] == "server" and item["port"]:
+                host = item["host"] or "127.0.0.1"
+                if host == "0.0.0.0":
+                    host = "127.0.0.1"
+                elif host == "::":
+                    host = "::1"
+                if ":" in host and not host.startswith("["):
+                    host = f"[{host}]"
+                endpoint = f"http://{host}:{item['port']}"
             values = [
                 item["mode"], workspaces.get(item["workspace_id"], ""),
                 models.get(item["model_id"], ""), item["status"], item["pid"] or "",
-                item["started_at"], item["id"],
+                endpoint or "—", item["started_at"], item["id"],
             ]
             for c, value in enumerate(values):
                 self.sessions_table.setItem(r, c, cell(value))
@@ -1259,7 +1290,7 @@ class MainWindow(QMainWindow):
         row = self.sessions_table.currentRow()
         if row < 0:
             return
-        item = self.sessions_table.item(row, 6)
+        item = self.sessions_table.item(row, 7)
         if item:
             self.current_session_id = item.text()
             record = next((s for s in self.db.sessions(200) if s["id"] == self.current_session_id), None)
@@ -1294,7 +1325,7 @@ class MainWindow(QMainWindow):
         if row < 0:
             QMessageBox.information(self, "Select session", "Select a session first.")
             return
-        ident = self.sessions_table.item(row, 6).text()
+        ident = self.sessions_table.item(row, 7).text()
         runner = self.runners.get(ident)
         if not runner:
             QMessageBox.warning(self, "Not attached", "This session is not attached to the current application process.")

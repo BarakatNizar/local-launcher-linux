@@ -152,7 +152,7 @@ class Database:
         if active and int(active[0]["n"]) <= 1:
             raise ValueError("At least one active workspace must remain.")
         running = self.query(
-            "SELECT COUNT(*) AS n FROM sessions WHERE workspace_id=? AND status IN ('STARTING','RUNNING','STOPPING')",
+            "SELECT COUNT(*) AS n FROM sessions WHERE workspace_id=? AND status IN ('STARTING','RUNNING','STOPPING','STARTUP_TIMEOUT','RECOVERY_REQUIRED')",
             (workspace_id,),
         )
         if running and int(running[0]["n"]) > 0:
@@ -162,6 +162,17 @@ class Database:
             (utc_now(), utc_now(), workspace_id),
         )
         self.event("INFO", "workspace", "Archived workspace", {"workspace_id": workspace_id})
+
+    def archived_workspaces(self) -> list[dict[str, Any]]:
+        return self.query("SELECT * FROM workspaces WHERE archived_at IS NOT NULL ORDER BY archived_at DESC")
+
+    def restore_workspace(self, workspace_id: str) -> None:
+        self.execute(
+            "UPDATE workspaces SET archived_at=NULL,updated_at=? WHERE id=? AND archived_at IS NOT NULL",
+            (utc_now(), workspace_id),
+        )
+        self.event("INFO", "workspace", "Restored archived workspace",
+                   {"workspace_id": workspace_id})
 
     def unlink_model(self, workspace_id: str, model_id: str) -> None:
         self.execute(

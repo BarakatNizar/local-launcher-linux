@@ -11,7 +11,7 @@ Status: Initial usable build for developer testing. Target-machine and GPU valid
 
 - PySide6 desktop GUI: dashboard, workspaces/models, runtime manager, configuration studio, sessions, benchmark lab, logs/diagnostics.
 - Isolated user-local Python virtual environment. The installer does not modify system Python or install OS packages.
-- SQLite persistence: workspaces, model references, runtimes, configuration profiles and revisions, sessions, events, benchmark runs, and online backup. Workspaces can be renamed/archived and model links removed without deleting model files.
+- SQLite persistence: workspaces, model references, runtimes, configuration profiles and revisions, sessions, events, benchmark runs, and online backup. Workspaces can be renamed, archived, and restored; model links can be removed without deleting the global model registration or original file.
 - GGUF v2/v3 metadata header inspection without loading model weights.
 - Managed llama.cpp CPU and Vulkan source builds from an upstream ref, with source commit manifests and logs.
 - PATH discovery and manual registration of external llama-server, llama-cli, and llama-bench executables.
@@ -68,7 +68,7 @@ Checks:
 4. Open Configuration Studio and select a workspace, model, runtime, and server/CLI mode.
 5. Inspect discovered options, configure typed controls or additional arguments, and save a profile.
 6. Preview arguments and validate/launch. Server sessions default to 127.0.0.1.
-7. Use Sessions to inspect logs, send input to an interactive CLI, stop a process, or inspect server metrics.
+7. Use Sessions to see each server endpoint, inspect logs, send input to an interactive CLI, stop a process, or inspect server metrics.
 8. Use Benchmark Lab for llama-bench or a sequential HTTP benchmark.
 
 ## Important limitations of 0.1.0

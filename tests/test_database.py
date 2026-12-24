@@ -105,6 +105,9 @@ def test_workspace_rename_archive_and_last_workspace_guard(tmp_path: Path) -> No
     assert all(item["id"] != second_id for item in db.workspaces())
     archived = db.query("SELECT archived_at FROM workspaces WHERE id=?", (second_id,))
     assert archived[0]["archived_at"]
+    assert db.archived_workspaces()[0]["id"] == second_id
+    db.restore_workspace(second_id)
+    assert any(item["id"] == second_id for item in db.workspaces())
 
     try:
         db.archive_workspace(first["id"])
