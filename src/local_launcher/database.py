@@ -14,7 +14,7 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 class Database:
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(self, path: Path):
         self.path = path
@@ -65,6 +65,10 @@ class Database:
               runtime_id TEXT REFERENCES runtimes(id) ON DELETE SET NULL, name TEXT NOT NULL,
               mode TEXT NOT NULL, config_json TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS config_revisions(
+              id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES config_profiles(id) ON DELETE CASCADE,
+              revision INTEGER NOT NULL, config_json TEXT NOT NULL, created_at TEXT NOT NULL,
+              UNIQUE(profile_id, revision));
             CREATE TABLE IF NOT EXISTS sessions(
               id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
               model_id TEXT NOT NULL REFERENCES models(id) ON DELETE RESTRICT,
@@ -91,9 +95,25 @@ class Database:
             """)
             row = db.execute("SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1").fetchone()
             if row is None:
-                db.execute("INSERT INTO schema_migrations VALUES(?,?)", (self.SCHEMA_VERSION, utc_now()))
-            elif int(row["version"]) > self.SCHEMA_VERSION:
+                db.execute("INSERT INTO schema_migrations VALUES(?,?)", (1, utc_now()))
+                row_version = 1
+            else:
+                row_version = int(row["version"])
+            if row_version > self.SCHEMA_VERSION:
                 raise RuntimeError("Database schema is newer than this application.")
+            if row_version < 2:
+                # Migration 2 preserves the current profile as its first immutable revision.
+                profiles = db.execute(
+                    "SELECT id, revision, config_json, created_at FROM config_profiles"
+                ).fetchall()
+                for profile in profiles:
+                    db.execute(
+                        """INSERT OR IGNORE INTO config_revisions
+                        (id, profile_id, revision, config_json, created_at) VALUES(?,?,?,?,?)""",
+                        (new_id(), profile["id"], profile["revision"],
+                         profile["config_json"], profile["created_at"]),
+                    )
+                db.execute("INSERT INTO schema_migrations VALUES(?,?)", (2, utc_now()))
             count = db.execute("SELECT COUNT(*) n FROM workspaces WHERE archived_at IS NULL").fetchone()["n"]
             if count == 0:
                 now = utc_now()
@@ -159,21 +179,45 @@ class Database:
 
     def save_profile(self, workspace_id: str, model_id: str, runtime_id: str | None,
                      name: str, mode: str, config: dict[str, Any]) -> str:
-        found = self.query("""SELECT id,revision FROM config_profiles
-          WHERE workspace_id=? AND model_id=? AND name=? AND mode=?""",
-          (workspace_id, model_id, name, mode))
-        if found:
-            ident, revision = found[0]["id"], int(found[0]["revision"]) + 1
-            self.execute("UPDATE config_profiles SET runtime_id=?,config_json=?,revision=?,updated_at=? WHERE id=?",
-                         (runtime_id, json.dumps(config), revision, utc_now(), ident))
-        else:
-            ident, now = new_id(), utc_now()
-            self.execute("""INSERT INTO config_profiles
-              (id,workspace_id,model_id,runtime_id,name,mode,config_json,revision,created_at,updated_at)
-              VALUES(?,?,?,?,?,?,?,1,?,?)""",
-              (ident, workspace_id, model_id, runtime_id, name, mode, json.dumps(config), now, now))
-        self.event("INFO", "configuration", f"Saved profile: {name}")
+        serialized = json.dumps(config, ensure_ascii=False)
+        now = utc_now()
+        with self.connect() as db:
+            found = db.execute(
+                """SELECT id,revision FROM config_profiles
+                WHERE workspace_id=? AND model_id=? AND name=? AND mode=?""",
+                (workspace_id, model_id, name, mode),
+            ).fetchone()
+            if found:
+                ident, revision = found["id"], int(found["revision"]) + 1
+                db.execute(
+                    """UPDATE config_profiles
+                    SET runtime_id=?,config_json=?,revision=?,updated_at=? WHERE id=?""",
+                    (runtime_id, serialized, revision, now, ident),
+                )
+            else:
+                ident, revision = new_id(), 1
+                db.execute(
+                    """INSERT INTO config_profiles
+                    (id,workspace_id,model_id,runtime_id,name,mode,config_json,revision,created_at,updated_at)
+                    VALUES(?,?,?,?,?,?,?,1,?,?)""",
+                    (ident, workspace_id, model_id, runtime_id, name, mode, serialized, now, now),
+                )
+            db.execute(
+                """INSERT INTO config_revisions
+                (id,profile_id,revision,config_json,created_at) VALUES(?,?,?,?,?)""",
+                (new_id(), ident, revision, serialized, now),
+            )
+        self.event("INFO", "configuration", f"Saved profile revision {revision}: {name}")
         return ident
+
+    def profile_revisions(self, profile_id: str) -> list[dict[str, Any]]:
+        rows = self.query(
+            "SELECT revision,config_json,created_at FROM config_revisions WHERE profile_id=? ORDER BY revision",
+            (profile_id,),
+        )
+        for row in rows:
+            row["config"] = json.loads(row.pop("config_json"))
+        return rows
 
     def profiles(self) -> list[dict[str, Any]]:
         rows = self.query("SELECT * FROM config_profiles ORDER BY updated_at DESC")

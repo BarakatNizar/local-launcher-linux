@@ -1,34 +1,35 @@
 # Local Launcher Linux
 
-A native Linux desktop application for managing local llama.cpp runtimes, GGUF models, workspaces, configurations, inference sessions, monitoring, and benchmarks.
+Native Linux desktop application for managing local llama.cpp runtimes, GGUF models, workspaces, configuration profiles, inference sessions, monitoring, and benchmarks.
 
-Version: 0.1.0  
-Target: Kali Linux x86_64, Python 3.11+  
-Status: Usable initial implementation; machine-specific and clean-install validation remains required.
+Version: 0.1.0
+Initial target: Kali Linux x86_64
+Python: 3.11+
+Status: Initial usable build for developer testing. Target-machine and GPU validation remains required.
 
 ## Implemented
 
-- Native PySide6 desktop interface.
-- User-local Python virtual environment; system Python is not modified.
-- SQLite persistence for workspaces, model references, runtimes, profiles, sessions, events, and benchmark runs.
-- GGUF header metadata inspection without loading model weights.
-- Managed llama.cpp CPU and Vulkan source builds from a selected upstream ref.
-- Discovery and registration of external llama-server, llama-cli, and llama-bench executables.
-- Runtime help inspection, common configuration controls, and raw argument entry.
-- llama-server process management with health polling and logs.
-- Interactive llama-cli sessions using a Linux PTY.
-- Native llama-bench invocation.
-- Sequential OpenAI-compatible HTTP benchmark.
-- Diagnostics, application events, and SQLite backup.
+- PySide6 desktop GUI: dashboard, workspaces/models, runtime manager, configuration studio, sessions, benchmark lab, logs/diagnostics.
+- Isolated user-local Python virtual environment. The installer does not modify system Python or install OS packages.
+- SQLite persistence: workspaces, model references, runtimes, configuration profiles and revisions, sessions, events, benchmark runs, and online backup.
+- GGUF v2/v3 metadata header inspection without loading model weights.
+- Managed llama.cpp CPU and Vulkan source builds from an upstream ref, with source commit manifests and logs.
+- PATH discovery and manual registration of external llama-server, llama-cli, and llama-bench executables.
+- Runtime help parsing, editable rows for discovered flags, common typed controls, and raw argument support.
+- Server process lifecycle, health polling, loopback default, on-demand /metrics, /slots, and /proc process diagnostics.
+- Interactive CLI PTY sessions.
+- Native llama-bench with configurable prompt/generation lengths and repetitions.
+- Sequential non-streaming OpenAI-compatible HTTP benchmark, persisted when it matches a managed server session.
+- Structured events, per-session logs, diagnostics, and SQLite backup.
 
 ## Install on Kali
 
-Install prerequisites using APT. The installer does not use sudo or install operating-system packages.
+Install system prerequisites yourself using APT. The installer never invokes sudo:
 
     sudo apt update
     sudo apt install python3 python3-venv python3-pip git cmake ninja-build build-essential
 
-For Vulkan builds, also install Vulkan development headers/tools and a driver/ICD appropriate for your hardware:
+For Vulkan builds, also install Vulkan development files/tools and a compatible GPU driver/ICD:
 
     sudo apt install libvulkan-dev vulkan-tools
 
@@ -40,13 +41,11 @@ Launch:
 
     ~/.local/bin/local-launcher
 
-The installer creates an application-only environment at ~/.local/share/local-launcher-linux/venv. The application database, managed runtimes, and logs use user-level XDG directories.
+The installer creates an isolated environment at ~/.local/share/local-launcher-linux/venv. Database and runtimes use user XDG data directories; logs use XDG state.
 
-To remove only the application environment and launcher:
+To remove only the application environment and launcher while preserving user database/logs/runtimes:
 
     bash scripts/uninstall.sh
-
-The database, logs, and managed runtime builds are preserved by the uninstaller.
 
 ## Development
 
@@ -56,43 +55,31 @@ The database, logs, and managed runtime builds are preserved by the uninstaller.
     python -m pip install -e '.[dev]'
     python -m local_launcher
 
-Run tests:
+Checks:
 
     pytest
-
-Run the repository check:
-
     bash scripts/check.sh
 
 ## First use
 
-1. Open Runtime Manager.
-2. Build a CPU runtime first.
-3. Install Vulkan development headers and a working driver/ICD before attempting a Vulkan build.
-4. Register an existing local GGUF file under Workspaces & Models.
-5. Open Configuration Studio and select workspace, model, runtime, and server/CLI mode.
-6. Review executable help and common controls. Use Additional arguments for other supported flags.
-7. Validate and launch. Server sessions default to 127.0.0.1.
-8. Use Sessions to inspect output, send input to an interactive CLI session, or stop a process.
-9. Use Benchmark Lab for llama-bench or a sequential HTTP benchmark against a running server.
+1. Open Runtime Manager and build the CPU runtime first.
+2. Install Vulkan development files and a working GPU driver/ICD before attempting a Vulkan build.
+3. Register an existing GGUF file under Workspaces & Models.
+4. Open Configuration Studio and select a workspace, model, runtime, and server/CLI mode.
+5. Inspect discovered options, configure typed controls or additional arguments, and save a profile.
+6. Preview arguments and validate/launch. Server sessions default to 127.0.0.1.
+7. Use Sessions to inspect logs, send input to an interactive CLI, stop a process, or inspect server metrics.
+8. Use Benchmark Lab for llama-bench or a sequential HTTP benchmark.
 
-## Runtime build details
+## Important limitations of 0.1.0
 
-Managed runtimes are built from the official llama.cpp repository and recorded by source commit and backend. CPU and Vulkan builds have independent directories and can coexist. A failed build is retained for diagnostics and does not overwrite a working runtime.
+- Help parsing is conservative and does not yet build a complete semantic catalog of every parameter's valid values, dependencies, and defaults.
+- Full server API request schema editing and request-time generation parameter application are not implemented.
+- Monitoring is on-demand diagnostics, not a continuous telemetry/chart dashboard.
+- HTTP benchmark is sequential and non-streaming; it does not measure TTFT or concurrent load.
+- PTY reattachment and verified process recovery after application restart are not implemented.
+- Sharded model sets, MMProj/LoRA assets, full model fingerprints, secure credential-store integration, model download, and runtime garbage collection are not implemented.
+- CPU/Vulkan runtime builds and actual GPU offload have not been validated on the project owner's Kali machine.
+- Clean install, upgrade/uninstall, Xfce integration, and accessibility still need target-machine testing.
 
-The current upstream Vulkan build guide uses the GGML_VULKAN CMake option and requires Vulkan headers and loader development support. Requirements can change, so the build output is authoritative for the selected source commit.
-
-## Known limitations of 0.1.0
-
-- Configuration Studio provides common typed controls and raw arguments; it does not yet render every discovered flag as an individual typed control or expose every server API request field.
-- Executable help is displayed, but it is not yet normalized into a complete typed capability registry.
-- Runtime source builds are implemented, but CPU and Vulkan builds have not been executed on the project owner's Kali machine from this environment.
-- Vulkan availability and actual offload depend on the local driver, loader, device, model, and memory.
-- Full Prometheus/slot telemetry dashboards are not implemented.
-- HTTP benchmarking is sequential and non-streaming; it does not measure TTFT, concurrency, or latency percentiles.
-- Interactive CLI uses a PTY while the GUI is running; PTY reattachment after application termination is not implemented.
-- Sharded model sets, MMProj/LoRA companion assets, full checksums, model downloading, credential vault, and runtime garbage collection are not implemented.
-- The initial database schema exists; future schema updates must add versioned migrations.
-- Further UX, accessibility, failure-state, and clean-machine testing is required.
-
-See docs/IMPLEMENTATION_STATUS.md, docs/IMPLEMENTATION_ROADMAP.md, and AGENTS.md.
+See docs/IMPLEMENTATION_STATUS.md and docs/IMPLEMENTATION_ROADMAP.md.

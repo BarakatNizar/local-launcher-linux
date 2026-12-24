@@ -43,6 +43,7 @@ def run_http_benchmark(url: str, model: str, prompt: str,
                        requests_count: int = 3, max_tokens: int = 64) -> dict:
     if not 1 <= requests_count <= 100:
         raise ValueError("Request count must be between 1 and 100.")
+    started_at = datetime.now(timezone.utc).isoformat()
     samples = []
     endpoint = url.rstrip("/") + "/v1/chat/completions"
     for index in range(requests_count):
@@ -69,7 +70,8 @@ def run_http_benchmark(url: str, model: str, prompt: str,
         })
     durations = sorted(item["duration_seconds"] for item in samples)
     return {
-        "endpoint": endpoint, "samples": samples,
+        "endpoint": endpoint, "samples": samples, "started_at": started_at,
+        "ended_at": datetime.now(timezone.utc).isoformat(),
         "mean_latency_seconds": sum(durations) / len(durations),
         "min_latency_seconds": durations[0], "max_latency_seconds": durations[-1],
         "note": "Sequential non-streaming baseline; TTFT and concurrency are not measured.",

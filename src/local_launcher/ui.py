@@ -19,12 +19,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPushButton, QPlainTextEdit, QSpinBox, QStackedWidget, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget, QInputDialog, QSplitter, QGroupBox,
-    QProgressBar,
+    QProgressBar, QCheckBox,
 )
 
 from .benchmark import run_http_benchmark, run_native
+from .capabilities import parse_help_options
 from .database import Database, utc_now
 from .gguf import inspect_gguf
+from .monitoring import fetch_server_metrics
 from .paths import AppPaths
 from .runtime import RuntimeBuilder, discover_external, tool_help
 from .sessions import ManagedSession
@@ -81,14 +83,20 @@ class BenchmarkWorker(QThread):
     completed = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self, executable: str, model_path: str, output_path: Path):
+    def __init__(self, executable: str, model_path: str, output_path: Path,
+                 repetitions: int, prompt_tokens: int, generation_tokens: int):
         super().__init__()
         self.executable, self.model_path, self.output_path = executable, model_path, output_path
+        self.repetitions = repetitions
+        self.prompt_tokens = prompt_tokens
+        self.generation_tokens = generation_tokens
 
     def run(self) -> None:
         try:
-            result = run_native(self.executable, self.model_path, self.output_path,
-                                output=self.log_line.emit)
+            result = run_native(
+                self.executable, self.model_path, self.output_path,
+                repetitions=self.repetitions, prompt_tokens=self.prompt_tokens,
+                generation_tokens=self.generation_tokens, output=self.log_line.emit)
             self.completed.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -109,6 +117,21 @@ class HttpBenchmarkWorker(QThread):
             self.failed.emit(str(exc))
 
 
+class MetricsWorker(QThread):
+    completed = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, host: str, port: int, pid: int | None):
+        super().__init__()
+        self.host, self.port, self.pid = host, port, pid
+
+    def run(self) -> None:
+        try:
+            self.completed.emit(fetch_server_metrics(self.host, self.port, self.pid))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class SessionBridge(QObject):
     output = Signal(str)
     state = Signal(str)
@@ -125,6 +148,7 @@ class MainWindow(QMainWindow):
         self.runtime_worker: RuntimeWorker | None = None
         self.benchmark_worker: BenchmarkWorker | None = None
         self.http_worker: HttpBenchmarkWorker | None = None
+        self.metrics_worker: MetricsWorker | None = None
         self.current_session_id: str | None = None
         self.setWindowTitle(APP_NAME)
         self.resize(1380, 900)
@@ -379,25 +403,42 @@ class MainWindow(QMainWindow):
         left_box.setLayout(form)
         right = QWidget()
         right_layout = QVBoxLayout(right)
-        right_layout.addWidget(QLabel("Additional arguments (argument tokens, not shell commands)"))
+        right_layout.addWidget(QLabel("Runtime-discovered parameter inputs"))
+        self.parameter_search = QLineEdit()
+        self.parameter_search.setPlaceholderText("Filter options by flag or description...")
+        self.parameter_search.textChanged.connect(self._filter_parameter_rows)
+        right_layout.addWidget(self.parameter_search)
+        self.parameter_table = make_table(["Option", "Description", "Value"])
+        self.parameter_table.setMinimumHeight(300)
+        right_layout.addWidget(self.parameter_table, 3)
+        right_layout.addWidget(QLabel("Additional raw arguments (for unclassified or advanced options)"))
         self.extra_arguments = QPlainTextEdit()
         self.extra_arguments.setPlaceholderText("--flash-attn on\\n--batch-size 512")
         right_layout.addWidget(self.extra_arguments, 1)
-        right_layout.addWidget(QLabel("Selected executable capabilities"))
+        right_layout.addWidget(QLabel("Raw executable help"))
         self.capability_text = QPlainTextEdit()
         self.capability_text.setReadOnly(True)
-        right_layout.addWidget(self.capability_text, 1)
+        self.capability_text.setMaximumHeight(150)
+        right_layout.addWidget(self.capability_text)
+        self.dynamic_options = []
         split.addWidget(left_box)
         split.addWidget(right)
         split.setSizes([580, 650])
         layout.addWidget(split, 1)
         buttons = QHBoxLayout()
+        self.saved_profiles = QComboBox()
+        self.saved_profiles.setMinimumWidth(210)
+        load = button("Load profile")
         save = button("Save profile", True)
         preview = button("Preview arguments")
         launch = button("Validate & launch")
+        load.clicked.connect(self.load_profile)
         save.clicked.connect(self.save_profile)
         preview.clicked.connect(self.preview_command)
         launch.clicked.connect(self.launch_from_config)
+        buttons.addWidget(QLabel("Saved profiles"))
+        buttons.addWidget(self.saved_profiles)
+        buttons.addWidget(load)
         buttons.addStretch(1)
         buttons.addWidget(save)
         buttons.addWidget(preview)
@@ -439,6 +480,17 @@ class MainWindow(QMainWindow):
         self.session_output.setReadOnly(True)
         self.session_output.setMaximumBlockCount(5000)
         layout.addWidget(self.session_output, 2)
+        monitor_row = QHBoxLayout()
+        self.metrics_button = button("Refresh selected server metrics")
+        self.metrics_button.clicked.connect(self.refresh_selected_metrics)
+        monitor_row.addWidget(self.metrics_button)
+        monitor_row.addStretch(1)
+        layout.addLayout(monitor_row)
+        self.metrics_output = QPlainTextEdit()
+        self.metrics_output.setReadOnly(True)
+        self.metrics_output.setMaximumHeight(180)
+        self.metrics_output.setPlaceholderText("Select a server session and refresh health, server metrics, slots, and /proc process information.")
+        layout.addWidget(self.metrics_output)
         return page
 
     def _page_benchmarks(self) -> QWidget:
@@ -758,6 +810,7 @@ class MainWindow(QMainWindow):
     def refresh_config_choices(self) -> None:
         self._refresh_config_workspaces()
         self._refresh_config_runtimes()
+        self.refresh_saved_profiles()
 
     def _mode_changed(self, mode: str) -> None:
         server = mode == "server"
@@ -776,6 +829,8 @@ class MainWindow(QMainWindow):
     def refresh_capabilities(self) -> None:
         if not hasattr(self, "capability_text"):
             return
+        self.parameter_table.setRowCount(0)
+        self.dynamic_options = []
         runtime = self._selected_runtime()
         mode = self.config_mode.currentText()
         if not runtime:
@@ -787,6 +842,45 @@ class MainWindow(QMainWindow):
             return
         help_text = tool_help(executable)
         self.capability_text.setPlainText(help_text[:30000] or "Could not read executable help output.")
+        managed = {
+            "-m", "--model", "-c", "--ctx-size", "-t", "--threads",
+            "-ngl", "--n-gpu-layers", "--host", "--port", "--temp",
+            "--top-p", "--top-k", "-n", "--n-predict",
+        }
+        sensitive = {"--api-key", "--hf-token", "--token", "--password", "--secret", "-hft"}
+        options = parse_help_options(help_text)
+        self.parameter_table.setRowCount(len(options))
+        for row, option in enumerate(options):
+            self.parameter_table.setItem(row, 0, cell(", ".join(option.aliases)))
+            self.parameter_table.setItem(row, 1, cell(option.description))
+            if any(alias in managed for alias in option.aliases):
+                editor = QLabel("Use the typed controls")
+                editor.setObjectName("muted")
+                self.parameter_table.setCellWidget(row, 2, editor)
+            elif any(alias in sensitive for alias in option.aliases):
+                editor = QLabel("Disabled: secure credential storage unavailable")
+                editor.setObjectName("muted")
+                self.parameter_table.setCellWidget(row, 2, editor)
+            elif option.takes_value:
+                editor = QLineEdit()
+                editor.setPlaceholderText(option.value_hint or "Value")
+                self.parameter_table.setCellWidget(row, 2, editor)
+                self.dynamic_options.append((option, editor))
+            else:
+                editor = QCheckBox("Enable")
+                self.parameter_table.setCellWidget(row, 2, editor)
+                self.dynamic_options.append((option, editor))
+        self._filter_parameter_rows(self.parameter_search.text())
+
+    def _filter_parameter_rows(self, query: str) -> None:
+        if not hasattr(self, "parameter_table"):
+            return
+        needle = query.casefold().strip()
+        for row in range(self.parameter_table.rowCount()):
+            flag = self.parameter_table.item(row, 0)
+            description = self.parameter_table.item(row, 1)
+            haystack = f"{flag.text() if flag else ''} {description.text() if description else ''}".casefold()
+            self.parameter_table.setRowHidden(row, bool(needle) and needle not in haystack)
 
     @staticmethod
     def _supports(help_text: str, flag: str) -> bool:
@@ -842,22 +936,87 @@ class MainWindow(QMainWindow):
         if mode == "server":
             add(("--host",), config["host"])
             add(("--port",), config["port"])
+            if self._flag(help_text, ("--metrics",)) and "--metrics" not in args:
+                args.append("--metrics")
         add(("--temp",), config["temperature"])
         add(("--top-p",), config["top_p"])
         add(("--top-k",), config["top_k"])
         if mode == "cli":
             add(("--n-predict", "-n"), config["prediction_limit"])
+        dynamic_parameters = {}
+        for option, editor in getattr(self, "dynamic_options", []):
+            if isinstance(editor, QLineEdit):
+                value = editor.text().strip()
+                if value:
+                    dynamic_parameters[option.canonical] = value
+                    args.extend([option.canonical, value])
+            elif isinstance(editor, QCheckBox) and editor.isChecked():
+                dynamic_parameters[option.canonical] = True
+                args.append(option.canonical)
+        config["dynamic_parameters"] = dynamic_parameters
         if config["extra_arguments"].strip():
             extra = shlex.split(config["extra_arguments"], posix=True)
-            reserved = {"-m", "--model", "--host", "--port"}
-            sensitive = {"--api-key", "--hf-token", "--token", "--password", "--secret"}
-            if any(token in reserved for token in extra):
-                raise ValueError("Model, host, and port are controlled by the form; remove duplicate raw arguments.")
-            if any(token in sensitive for token in extra):
+            reserved = {"-m", "--model", "--host", "--port", "-c", "--ctx-size", "-t", "--threads", "-ngl", "--n-gpu-layers", "--temp", "--top-p", "--top-k", "-n", "--n-predict"}
+            sensitive = {"--api-key", "--hf-token", "--token", "--password", "--secret", "-hft"}
+            if any(token.split("=", 1)[0] in reserved for token in extra):
+                raise ValueError("This option is controlled by a typed field; remove the duplicate raw argument.")
+            if any(token.split("=", 1)[0] in sensitive for token in extra):
                 raise ValueError("Secret-valued raw arguments are blocked because secure credential storage is not implemented yet.")
             args.extend(extra)
         config["effective_command"] = args
         return args, config, {"runtime": runtime, "model": model, "workspace_id": workspace_id}
+
+    def refresh_saved_profiles(self) -> None:
+        if not hasattr(self, "saved_profiles"):
+            return
+        current = self.saved_profiles.currentData()
+        self.saved_profiles.clear()
+        for profile in self.db.profiles():
+            label = f'{profile["name"]} · {profile["mode"]} · r{profile["revision"]}'
+            self.saved_profiles.addItem(label, profile["id"])
+        index = self.saved_profiles.findData(current)
+        if index >= 0:
+            self.saved_profiles.setCurrentIndex(index)
+
+    def load_profile(self) -> None:
+        profile_id = self.saved_profiles.currentData()
+        profile = next((p for p in self.db.profiles() if p["id"] == profile_id), None)
+        if not profile:
+            QMessageBox.information(self, "Select profile", "Choose a saved profile first.")
+            return
+        workspace_index = self.config_workspace.findData(profile["workspace_id"])
+        if workspace_index >= 0:
+            self.config_workspace.setCurrentIndex(workspace_index)
+        model_index = self.config_model.findData(profile["model_id"])
+        if model_index >= 0:
+            self.config_model.setCurrentIndex(model_index)
+        runtime_index = self.config_runtime.findData(profile["runtime_id"])
+        if runtime_index >= 0:
+            self.config_runtime.setCurrentIndex(runtime_index)
+        self.config_mode.setCurrentText(profile["mode"])
+        config = profile["config"]
+        self.profile_name.setText(profile["name"])
+        self.config_host.setText(config.get("host", "127.0.0.1"))
+        self.config_port.setValue(int(config.get("port", 9090)))
+        self.config_context.setValue(int(config.get("context", 4096)))
+        self.config_threads.setValue(int(config.get("threads", 0)))
+        self.config_gpu_layers.setValue(int(config.get("gpu_layers", 0)))
+        self.config_temp.setValue(float(config.get("temperature", 0.8)))
+        self.config_top_p.setValue(float(config.get("top_p", 0.95)))
+        self.config_top_k.setValue(int(config.get("top_k", 40)))
+        self.config_predict.setValue(int(config.get("prediction_limit", 256)))
+        self.extra_arguments.setPlainText(config.get("extra_arguments", ""))
+        self.refresh_capabilities()
+        dynamic = config.get("dynamic_parameters", {})
+        for option, editor in self.dynamic_options:
+            if option.canonical not in dynamic:
+                continue
+            value = dynamic[option.canonical]
+            if isinstance(editor, QLineEdit):
+                editor.setText(str(value))
+            elif isinstance(editor, QCheckBox):
+                editor.setChecked(bool(value))
+        self._log("INFO", "configuration", f'Loaded profile: {profile["name"]}')
 
     def save_profile(self) -> None:
         try:
@@ -865,7 +1024,8 @@ class MainWindow(QMainWindow):
             _, config, refs = self._build_command(mode)
             self.db.save_profile(refs["workspace_id"], refs["model"]["id"], refs["runtime"]["id"],
                                  config["profile_name"], mode, config)
-            QMessageBox.information(self, "Saved", "Configuration profile saved.")
+            self.refresh_saved_profiles()
+            QMessageBox.information(self, "Saved", "Configuration profile revision saved.")
         except Exception as exc:
             QMessageBox.warning(self, "Cannot save profile", str(exc))
 
@@ -899,7 +1059,9 @@ class MainWindow(QMainWindow):
         session_id = self._new_session_id()
         log_path = self.paths.logs / f"session-{session_id}.log"
         mode = config["mode"]
-        health_host = "127.0.0.1" if config["host"] in {"0.0.0.0", "::"} else config["host"]
+        health_host = "127.0.0.1" if config["host"] == "0.0.0.0" else ("::1" if config["host"] == "::" else config["host"])
+        if ":" in health_host and not health_host.startswith("["):
+            health_host = f"[{health_host}]"
         health_url = f"http://{health_host}:{config['port']}/health" if mode == "server" else ""
         bridge = SessionBridge(self)
         bridge.output.connect(lambda text, sid=session_id: self._session_output(sid, text))
@@ -988,6 +1150,25 @@ class MainWindow(QMainWindow):
                 except OSError:
                     pass
 
+    def refresh_selected_metrics(self) -> None:
+        if self.metrics_worker and self.metrics_worker.isRunning():
+            return
+        if not self.current_session_id:
+            QMessageBox.information(self, "Select session", "Select a server session first.")
+            return
+        record = next((s for s in self.db.sessions(300) if s["id"] == self.current_session_id), None)
+        if not record or record["mode"] != "server" or not record["port"]:
+            QMessageBox.information(self, "No server metrics", "The selected session is not a server session.")
+            return
+        worker = MetricsWorker(record["host"] or "127.0.0.1", int(record["port"]), record["pid"])
+        worker.completed.connect(lambda result: self.metrics_output.setPlainText(
+            json.dumps(result, indent=2, ensure_ascii=False)[:30000]))
+        worker.failed.connect(lambda message: self.metrics_output.setPlainText("Metrics error: " + message))
+        self.metrics_worker = worker
+        self.metrics_button.setEnabled(False)
+        worker.finished.connect(lambda: self.metrics_button.setEnabled(True))
+        worker.start()
+
     def stop_selected_session(self) -> None:
         row = self.sessions_table.currentRow()
         if row < 0:
@@ -1065,7 +1246,9 @@ class MainWindow(QMainWindow):
             return
         output_path = self.paths.logs / f"llama-bench-{datetime.now().strftime('%Y%m%d-%H%M%S')}.log"
         self.bench_output.clear()
-        worker = BenchmarkWorker(runtime["bench_path"], model["primary_path"], output_path)
+        worker = BenchmarkWorker(
+            runtime["bench_path"], model["primary_path"], output_path,
+            self.bench_repeats.value(), self.bench_prompt.value(), self.bench_generation.value())
         worker.log_line.connect(self.bench_output.appendPlainText)
         worker.completed.connect(lambda result: self._native_benchmark_complete(
             result, workspace, model, runtime, output_path))
@@ -1102,6 +1285,35 @@ class MainWindow(QMainWindow):
 
     def _http_benchmark_complete(self, result: dict) -> None:
         self.bench_output.appendPlainText(json.dumps(result, indent=2, ensure_ascii=False))
+        parsed = urlparse(result.get("endpoint", ""))
+        managed_session = next(
+            (session for session in self.db.sessions(300)
+             if session["mode"] == "server" and session["status"] == "RUNNING"
+             and session["port"] == parsed.port),
+            None,
+        )
+        if managed_session:
+            self.db.save_benchmark({
+                "workspace_id": managed_session["workspace_id"],
+                "model_id": managed_session["model_id"],
+                "runtime_id": managed_session["runtime_id"],
+                "kind": "server-http-sequential",
+                "status": "SUCCEEDED",
+                "started_at": result["started_at"],
+                "config": {
+                    "endpoint": result["endpoint"],
+                    "model": self.http_model_name.text(),
+                    "prompt": self.http_prompt.text(),
+                    "requests": self.http_count.value(),
+                    "max_tokens": self.http_tokens.value(),
+                },
+                "result": result,
+            })
+            self.bench_output.appendPlainText("\nBenchmark associated with managed session and saved to history.")
+        else:
+            self.bench_output.appendPlainText(
+                "\nNo matching managed server session was found; this run is shown but not linked to model history."
+            )
         self._log("INFO", "benchmark", "HTTP benchmark completed", result)
 
     def refresh_logs(self) -> None:
@@ -1150,7 +1362,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if ((self.runtime_worker and self.runtime_worker.isRunning()) or
             (self.benchmark_worker and self.benchmark_worker.isRunning()) or
-            (self.http_worker and self.http_worker.isRunning())):
+            (self.http_worker and self.http_worker.isRunning()) or
+            (self.metrics_worker and self.metrics_worker.isRunning())):
             QMessageBox.information(self, "Operation in progress",
                                     "Wait for the active build or benchmark to finish before closing.")
             event.ignore()
